@@ -84,7 +84,8 @@ def submit_all(st, fields, buys):
     if bool(start) != bool(end):
         raise ValueError("Choose both dates for historical replay.")
     basket = symbols == ["ALL"] or len(symbols) > 1
-    if not sm.RESULT_RE.fullmatch(rid) or (st.results_dir / rid).is_symlink():
+    custom = rid == "custom"
+    if not custom and (not sm.RESULT_RE.fullmatch(rid) or (st.results_dir / rid).is_symlink()):
         raise ValueError("Choose a saved strategy run.")
 
     def selected(folder):
@@ -110,7 +111,13 @@ def submit_all(st, fields, buys):
     if max(bars) > 1 and not start:
         raise ValueError("Choose a date range to use 2–5 day price bars. Saved signals use the run's own daily bars.")
 
+    if custom:
+        custom_history, custom_meta = backtests.custom_prices(
+            st, fields.get("custom_strategy"), symbols, (start, end), holds, fee)
+
     def prepare(bar_days):
+        if custom:
+            return backtests.custom_dataset(st, custom_history, custom_meta, symbols, (start, end), holds, fee, bar_days)
         if basket and not start:
             return backtests.cohort(st, rid, holds, fee, selected, target=target)
         tickers = selected(st.results_dir / rid) if basket else symbols
@@ -621,18 +628,26 @@ BAR_LIST = r"\s*[1-5]\s*(,\s*[1-5]\s*)*,?\s*"
 PERCENT_LIST = r"\s*\d*\.?\d+\s*(,\s*\d*\.?\d+\s*)*,?\s*"
 
 
-def controls(runs, rid, info, symbols, enabled, fields):
+def controls(runs, rid, info, symbols, enabled, fields, strategies=()):
+    custom = rid == "custom"
     opts = "".join(
         f"<option value='{esc(r['id'])}'"
         + (" selected" if r["id"] == rid else "")
         + f">{esc(r['strategy'].replace('_', ' '))} · {esc(r.get('asof', ''))} · {esc(r['id'][11:17])}</option>"
         for r in runs
     )
+    opts = "<option value='custom'" + (" selected" if custom else "") + ">Custom</option>" + opts
+    rule = fields.get("custom_strategy") or info.get("strategy")
+    rule_picker = ""
+    if custom:
+        rule_options = "".join(f"<option value='{esc(name)}'" + (" selected" if name == rule else "")
+                               + f">{esc(name.replace('_', ' '))}</option>" for name in strategies)
+        rule_picker = f"<label>Signal strategy<select required name='custom_strategy'>{rule_options}</select></label>"
     value = fields.get("symbols")
     if value is None:
         selected_symbols = info.get("symbols") or list(info.get("prices", {}))
-        value = ",".join(selected_symbols) if selected_symbols else info.get("symbol", "ALL")
-        if selected_symbols and set(selected_symbols) == set(symbols):
+        value = ",".join(selected_symbols) if selected_symbols else info.get("symbol", "" if custom else "ALL")
+        if not custom and selected_symbols and set(selected_symbols) == set(symbols):
             value = "ALL"
     commission = fields.get("commission", format(info.get("fee_bps", 0) / 100, "g"))
     target = fields.get("profit_target_pct", info.get("profit_target_pct") or "")
@@ -655,13 +670,13 @@ def controls(runs, rid, info, symbols, enabled, fields):
     presets = "".join(f"<option value='{h}'>{holding_label(h)}</option>" for h in (1, 2, 3, 5, 10, 20, 60))
     options = "".join(
         f"<label><input type='checkbox' value='{esc(v)}'>{esc(v)}</label>"
-        for v in ["ALL", *symbols]
+        for v in ([] if custom else ["ALL", *symbols])
     )
     return (
-        f"<form class='vb-card vb-controls' action='/vectorbt/run' method='post'><label>Strategy<select name='rid' required "
-        f"onchange=\"location.href='/vectorbt?rid='+encodeURIComponent(this.value)\">{opts or '<option>No completed daily runs</option>'}</select></label>"
+        f"<form class='vb-card vb-controls' action='/vectorbt/run' method='post'><div><label>Strategy<select name='rid' required "
+        f"onchange=\"location.href='/vectorbt?rid='+encodeURIComponent(this.value)\">{opts}</select></label>{rule_picker}</div>"
         "<details class='vb-picker'><summary>Symbols<span id='vb-chips'></span></summary><div>"
-        f"<label>Symbols<input name='symbols' aria-label='Symbols' value='{esc(value)}' required placeholder='ALL or comma-separated tickers'></label>"
+        f"<label>Symbols<input name='symbols' aria-label='Symbols' value='{esc(value)}' required placeholder='{('AAPL, MSFT' if custom else 'ALL or comma-separated tickers')}'></label>"
         f"<div class='vb-options'>{options}</div></div></details>"
         f"<label><span id='vb-hold-label'>{'Maximum hold (trading days)' if target else 'Hold (trading days)'}</span>"
         f"<input name='holds' list='vb-holds' value='{esc(holds)}' required "
@@ -680,7 +695,7 @@ def controls(runs, rid, info, symbols, enabled, fields):
         "title='Used with a profit target. Sell when the price falls this far below entry. If one day touches both the stop and the target, the stop counts first. "
         "To compare several stops, separate them with commas, such as 3, 5, 10.'></label>"
         "<details class='vb-dates'><summary>Date Range<span>"
-        + (esc(start) + " – " + esc(end) if start and end else "Saved signal dates")
+        + (esc(start) + " – " + esc(end) if start and end else ("Choose dates" if custom else "Saved signal dates"))
         + " ▾</span></summary>"
         f"<div><label>Historical start<input name='start' type='date'{date_limit} value='"
         + esc(start)
@@ -690,10 +705,10 @@ def controls(runs, rid, info, symbols, enabled, fields):
         + "'></label>"
         "<small>Choose 4–252 trading sessions. You can enter the dates in either order. "
         + (f"This run has data through {esc(cutoff)}. " if cutoff else "")
-        + "Leave both blank to track forward outcomes from saved signals; recent signals may still be pending.</small>"
+        + ("Custom symbols require a historical date range." if custom else "Leave both blank to track forward outcomes from saved signals; recent signals may still be pending.") + "</small>"
         "</div></details>"
         "<button class='vb-run' type='submit'"
-        + ("" if runs and enabled else " disabled")
+        + ("" if (strategies if custom else runs) and enabled else " disabled")
         + ">▶　Run Backtest</button><small id='vb-bar-help' hidden aria-live='polite'></small>"
         "<small id='vb-compare-help' hidden aria-live='polite'></small></form>"
     )
@@ -713,7 +728,7 @@ def coverage_options(error, fields):
     forms = []
     for label, values in options:
         inputs = "".join(f"<input type='hidden' name='{name}' value='{esc(values.get(name, ''))}'>"
-                         for name in ("rid", "symbols", "start", "end", "holds", "profit_target_pct", "stop_loss_pct", "candle_days", "compare_bars", "commission")
+                         for name in ("rid", "custom_strategy", "symbols", "start", "end", "holds", "profit_target_pct", "stop_loss_pct", "candle_days", "compare_bars", "commission")
                          if name in values)
         forms.append(f"<form method='post' action='/vectorbt/run'>{inputs}<button type='submit'>{esc(label)}</button></form>")
     return "<div class='vb-recovery'>" + "".join(forms) + "</div>" if forms else ""
@@ -775,14 +790,15 @@ def page(host, query, fields=None, error=""):
                 "Content-Disposition": f'attachment; filename="backtest-{key}-{m["hold"]}.{kind}"'
             },
         )
-    valid = {r["id"] for r in runs}
+    valid = {"custom", *(r["id"] for r in runs)}
     preferred = rid or info.get("run")
-    rid = preferred if preferred in valid else (runs[0]["id"] if runs else "")
-    symbols = server.signal_tickers(st.results_dir / rid) if rid else []
+    rid = preferred if preferred in valid else (runs[0]["id"] if runs else "custom")
+    symbols = server.signal_tickers(st.results_dir / rid) if rid != "custom" else []
     defaults = info if rid == info.get("run") else {}
     if defaults and m:
         defaults.update(_start=m["start"], _end=m["end"], _hold=m["hold"])
-    form = controls(runs, rid, defaults, symbols, enabled, fields or {})
+    form = controls(runs, rid, defaults, symbols, enabled, fields or {},
+                    backtests.custom_strategies(st) if rid == "custom" else ())
     html = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>VectorBT PRO Backtesting · Finviz Agent</title>"
@@ -1029,11 +1045,11 @@ function updateRange(commit=false){
     if(commit){start.value=first;end.value=last}
   }
   const multiDay=Number(barField.value)>1||/[2-5]/.test(form.elements.compare_bars.value);
-  start.required=multiDay||Boolean(last);
-  end.required=multiDay||Boolean(first);
+  start.required=form.elements.rid.value==='custom'||multiDay||Boolean(last);
+  end.required=form.elements.rid.value==='custom'||multiDay||Boolean(first);
   barHelp.hidden=!multiDay;
   barHelp.textContent=multiDay?`Run Backtest to evaluate the signal at the close of every ${barField.value} trading sessions, starting with the first session in the date range. Exits are checked daily.`:'';
-  caption.textContent=(first||last)?(first||'Start')+' – '+(last||'End')+' ▾':'Saved signal dates ▾';
+  caption.textContent=(first||last)?(first||'Start')+' – '+(last||'End')+' ▾' :form.elements.rid.value==='custom'?'Choose dates ▾':'Saved signal dates ▾';
 }
 updateRange();
 barField.addEventListener('change',()=>updateRange());
@@ -1066,7 +1082,9 @@ for(const pop of [picker,dates]){
 }
 document.querySelector('#vb-saved')?.addEventListener('click',()=>document.querySelector('#saved-backtests').open=true);
 form.addEventListener('invalid',e=>{if(dates.contains(e.target))dates.open=true;if(picker.contains(e.target))picker.open=true},true);
-form.onsubmit=()=>{updateRange(true);form.querySelector('button').disabled=true;form.querySelector('button').textContent='Running…'};
+function showRunning(button){button.setAttribute('aria-busy','true');button.textContent='Running…';button.disabled=true}
+form.onsubmit=()=>{updateRange(true);showRunning(runButton)};
+if(VB_PENDING){showRunning(runButton);form.addEventListener('input',()=>{runButton.removeAttribute('aria-busy');runButton.disabled=false;syncCompare()},{once:true})}
 // The recovery buttons post their own forms. Show that the click was taken and block a second one,
 // because a repeated click cancels the request that is already being worked on.
 document.querySelectorAll('.vb-recovery form').forEach(recovery=>recovery.addEventListener('submit',()=>{
@@ -1097,6 +1115,9 @@ CSS = """
 .vb-history-link{display:inline-block;white-space:nowrap;padding:8px 14px;border:1px solid var(--edge);border-radius:8px;color:var(--green);font-weight:600}.vb-history-link:hover,.vb-history-link:focus-visible{border-color:var(--green);text-decoration:underline}
 .vb-heading{display:flex;align-items:center;gap:17px;margin:0 0 18px}.vb-heading>.sd-icon{width:38px;height:38px;color:var(--green)}.vb-heading h1{margin:0;font-size:29px;line-height:1.2;letter-spacing:-.8px}.vb-heading p{margin:3px 0 0;color:var(--sd-muted)}
 .vb-card{background:linear-gradient(110deg,var(--sd-card),color-mix(in srgb,var(--sd-card) 88%,var(--bg)));border:1px solid var(--edge);border-radius:13px;box-sizing:border-box;padding:12px 16px;min-width:0}
+.vb-run[aria-busy=true]::before{content:'';display:inline-block;width:.85em;height:.85em;margin-right:.5em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:vb-spin .8s linear infinite}
+@keyframes vb-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.vb-run[aria-busy=true]::before{animation:none}}
 .vb-controls{display:grid;grid-template-columns:1.2fr 1.3fr .78fr .8fr .85fr .8fr .8fr 1.55fr auto;align-items:end;gap:16px;margin-bottom:16px}
 #vb-bar-help{grid-column:1/-1;color:var(--muted)}
 .vb-controls label,.vb-controls summary{display:grid;gap:6px;font-size:13px}.vb-controls :is(input,select),.vb-dates summary span{box-sizing:border-box;width:100%;min-width:0;font:inherit;font-size:14px;color:var(--sd-ink);background:var(--bg);border:1px solid var(--edge);border-radius:7px;height:38px;padding:8px 10px}

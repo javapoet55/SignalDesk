@@ -402,6 +402,45 @@ def calendar_replay(manager, meta, cache, history, symbol, start, end, *, ticker
     return (series[symbol] if isinstance(symbol, str) else series), version, warmup_sessions
 
 
+def custom_strategies(manager):
+    return sorted(name for name, meta in manager.meta().items()
+                  if meta.get("kind") == "generic" and not set(meta.get("timeframes") or []) - {"1d"})
+
+
+def custom_prices(manager, strategy, symbols, interval, holds, fee):
+    from finviz_prices import FinvizPriceError, SYMBOL_RE
+    if strategy not in custom_strategies(manager):
+        raise ValueError("Choose a daily strategy for the custom symbols.")
+    if not symbols or any(not SYMBOL_RE.fullmatch(s) for s in symbols):
+        raise ValueError("Enter one or more valid ticker symbols, separated by commas.")
+    if not all(interval):
+        raise ValueError("Choose a start and end date for custom symbols.")
+    if not 1 <= len(holds) <= 10 or any(not 1 <= h <= 252 for h in holds) or not 0 <= fee <= 100:
+        raise ValueError("Check the holding periods and commission.")
+    if not manager.finviz:
+        raise ValueError("Finviz daily prices are unavailable.")
+    try:
+        snapshot, details = manager.finviz.build_cache(symbols, history_days=1500)
+    except (FinvizPriceError, OSError) as err:
+        raise ValueError("Could not load Finviz daily prices. Try again later.") from err
+    missing = [s for s in symbols if s not in snapshot["tickers"]]
+    if missing:
+        raise ValueError("No Finviz daily prices for " + ", ".join(missing))
+    return snapshot["history"], {"strategy": strategy, "asof": details["last_day"]}
+
+
+def custom_dataset(manager, history, meta, symbols, interval, holds, fee, bar_days):
+    symbol = symbols[0] if len(symbols) == 1 else symbols
+    bars, version, warmup = calendar_replay(manager, meta, None, history, symbol, *interval,
+                                            tickers=symbols, candle_days=bar_days)
+    payload = {"bars": bars} if isinstance(symbol, str) else {"series": bars}
+    return dict(**payload, run="custom", strategy=meta["strategy"], version=version,
+                symbol=symbol if isinstance(symbol, str) else f"{len(symbols)} symbols",
+                observed_days=len(bars if isinstance(symbol, str) else bars[symbols[0]]),
+                holds=holds, fee_bps=fee, source="Historical date-range replay",
+                warmup_sessions=warmup, candle_days=bar_days)
+
+
 def dataset(
     root,
     rid,
