@@ -524,6 +524,15 @@ def report(job, key, m, window):
             if "outcomes" in job["result"]
             else ""
         ) + "."]
+        if "outcomes" in job["result"] and m["rows"] and all("Pending" in r[8] for r in m["rows"]):
+            # Same-day run: the signals are too recent for any trade to have closed. Say so plainly,
+            # otherwise the empty statistics look like a failed backtest.
+            notes.append(
+                f"Nothing can be scored yet: these buy signals are from {m['start']} and no later trading "
+                f"session has finished, so no trade has had time to close. Run this backtest again after the "
+                f"next market close (results keep filling in through {m['end']}). "
+                f"To test the strategy on past prices now, choose a Date Range."
+            )
         if info.get("symbols"):
             notes.append("Starting capital is split equally across the selected tickers. The ticker list is fixed for the entire replay.")
         if info.get("warmup_sessions"):
