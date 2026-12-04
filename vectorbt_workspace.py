@@ -139,6 +139,10 @@ def submit_all(st, fields, buys):
             raise partial(f"{bar_label(bar_days)} bars: {err}", keys) from err
         for target, stop in pairs:
             request = copy.deepcopy(data) if len(pairs) > 1 else data
+            if fields.get("compare_bars", "").strip():
+                request["compare_bars"] = bars
+            if start:
+                request["requested_dates"] = [start, end]
             request["profit_target_pct"] = target
             request["stop_loss_pct"] = stop
             try:
@@ -358,14 +362,27 @@ def history_timestamp(value):
 
 
 def history_table(jobs):
+    def settings(job):
+        holds = ", ".join(map(str, job.get("holds") or []))
+        compared = ", ".join(bar_label(v) for v in job.get("compare_bars") or [])
+        dates = job.get("history_dates") or []
+        date_label = " – ".join(dates) or ("Saved signal dates" if job.get("holds") else "—")
+        def percent(value):
+            return f"{value:g}%" if value is not None else "—"
+        values = (holds or "—", bar_label(job.get("candle_days")) if job.get("holds") else "—",
+                  compared or "—", percent(job.get("profit_target_pct")), percent(job.get("stop_loss_pct")), date_label)
+        return "".join(f"<td>{esc(value)}</td>" for value in values)
+
     rows = "".join(
         f"<tr><td><a href='{view_url(j['id'])}'>{esc(j['strategy'])}</a></td><td>{esc(j['symbol'])}</td>"
-        f"<td>{fmt(j.get('win_rate_pct'), 'pct')}</td><td>{fmt(j.get('total_return_pct'), 'pct')}</td>"
+        f"{settings(j)}<td>{fmt(j.get('win_rate_pct'), 'pct')}</td><td>{fmt(j.get('total_return_pct'), 'pct')}</td>"
         f"<td>{esc(j['status'])}</td><td>{esc(history_timestamp(j.get('created')))}</td></tr>"
         for j in jobs
     )
-    return ("<table><thead><tr><th>Strategy</th><th>Symbols</th><th>Win Rate %</th><th>Total Return %</th>"
-            f"<th>Status</th><th>Created</th></tr></thead><tbody>{rows}</tbody></table>")
+    return ('<div style="overflow-x:auto"><table><thead><tr><th>Strategy</th><th>Symbols</th>'
+            "<th>Maximum hold (trading days)</th><th>Price bars</th><th>Compare bars</th>"
+            "<th>Profit target (%)</th><th>Stop loss (%)</th><th>Date range</th><th>Win Rate %</th><th>Total Return %</th>"
+            f"<th>Status</th><th>Created</th></tr></thead><tbody>{rows}</tbody></table></div>")
 
 
 def links(key, m, choice):

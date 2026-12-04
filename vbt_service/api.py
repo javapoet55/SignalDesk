@@ -28,6 +28,8 @@ class BacktestRequest(BaseModel):
     symbol: str = Field(max_length=15)
     holds: list[int] = Field(min_length=1, max_length=10)
     fee_bps: FiniteFloat = Field(ge=0, le=100)
+    compare_bars: list[Annotated[int, Field(ge=1, le=5)]] = Field(default_factory=list, max_length=5)
+    requested_dates: list[str] = Field(default_factory=list, max_length=2)
     preparation_seconds: FiniteFloat = Field(default=0, ge=0)
     entry_basis: Literal["next_open", "signal_close"] = "next_open"
     exit_on_target: bool = False
@@ -161,13 +163,19 @@ def history():
                   ORDER BY created DESC, id DESC LIMIT 100) recent
             CROSS JOIN LATERAL jsonb_to_record(recent.request) AS cfg(
                 strategy text, symbol text, profit_target_pct float8, exit_on_target boolean,
-                dates jsonb, close_marks jsonb, fee_bps float8)
+                dates jsonb, close_marks jsonb, fee_bps float8, holds jsonb, candle_days integer,
+                compare_bars jsonb, requested_dates jsonb, stop_loss_pct float8, source text)
             ORDER BY created DESC, id DESC
         """).fetchall()
     items = []
     for key, created, strategy, symbol, info, status, result in rows:
         summary = performance(info, result) if result else None
-        items.append(dict(id=str(key), strategy=strategy, symbol=symbol, created=created, status=status,
+        dates = info.get("requested_dates") or info.get("dates") or []
+        if not dates and info.get("source") == "Historical date-range replay" and result:
+            dates = result.get("days") or []
+        items.append(dict(holds=info["holds"], candle_days=info["candle_days"], compare_bars=info["compare_bars"],
+                          profit_target_pct=info["profit_target_pct"], stop_loss_pct=info["stop_loss_pct"],
+                          history_dates=[dates[0], dates[-1]] if dates else [], id=str(key), strategy=strategy, symbol=symbol, created=created, status=status,
                           win_rate_pct=summary.win_rate_pct if summary else None,
                           total_return_pct=summary.total_return_pct if summary else None))
     return items
