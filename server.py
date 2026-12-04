@@ -2067,7 +2067,11 @@ def render_result(app: App, rid: str) -> Optional[str]:
         out.append("<div class='infoline'><span id='shown'>"
                    f"{counts.get(default_seg, 0)} of {counts.get(default_seg, 0)} rows · "
                    f"{e(SEGMENT_NOUN[default_seg])}</span>"
-                   f"<span>{e(date_note)}</span></div>")
+                   f"<span class='result-info-actions'><a class='buy-tickers-txt' "
+                   f"href='/strategies/results/{e(rid)}/{SIGNAL_TXT}' target='_blank' rel='noopener' "
+                   "aria-label='Open all BUY tickers as comma-separated text' "
+                   "title='All BUY tickers from this run, comma-separated'>TXT</a>"
+                   f"<span>{e(date_note)}</span></span></div>")
         # table
         head = ["<th class='sortable' data-col='t' aria-sort='none'><button type='button'>Ticker <span class='ar'>↕"
                 "</span></button></th>"]
@@ -2238,6 +2242,7 @@ border:1px solid var(--rline);border-radius:8px;padding:9px 12px}
 .linkbtn{background:none;border:0;color:var(--racc);padding:0 0 10px;font-weight:500}
 .infoline{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px 22px;
 color:var(--rmuted);font-size:14px;border-top:1px solid var(--rline)}
+.result-info-actions{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.buy-tickers-txt{font-weight:600;white-space:nowrap}
 .twrap{overflow-x:auto}table.sigt{border-collapse:collapse;width:100%;font-size:15px}
 .sigt th{background:var(--rbg);color:var(--rmuted);font-size:13px;font-weight:500;text-transform:none;
 letter-spacing:0;padding:12px 22px;border-top:1px solid var(--rline);border-bottom:1px solid var(--rline);
