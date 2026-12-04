@@ -377,7 +377,19 @@ def links(key, m, choice):
     )
 
 
+def awaiting_outcomes(job, metrics):
+    """A finished calculation can still have no observable trade exits."""
+    return bool(job and job.get("result") and "outcomes" in job["result"] and metrics.get("rows")
+                and all("Pending" in str(row[8]) for row in metrics["rows"]))
+
+
 def report(job, key, m, window):
+    waiting = awaiting_outcomes(job, m)
+    m = dict(m)
+    if waiting and len(m.get("days", [])) <= 1:
+        # An entry-only baseline is not evidence of a zero-return backtest.
+        for name in ("total", "maxdd", "annual", "sharpe"):
+            m[name] = None
     info = job["inputs"] if job else {}
     window = window if window in ("YTD", "1Y", "3Y", "5Y") else "All"
     days = m.get("days", [])
@@ -418,7 +430,7 @@ def report(job, key, m, window):
                 else "Portfolio return",
                 "Annualized",
                 "Peak to trough",
-                (f"{m['wins']} / {m['scored']} hit target" if m.get("profit_target_pct")
+                (f"{len(m['rows'])} pending · 0 closed" if waiting else f"{m['wins']} / {m['scored']} hit target" if m.get("profit_target_pct")
                  else f"{m.get('wins', 0)} / {m.get('trades', 0)} trades"),
                 "Annualized",
             ),
@@ -524,15 +536,17 @@ def report(job, key, m, window):
             if "outcomes" in job["result"]
             else ""
         ) + "."]
-        if "outcomes" in job["result"] and m["rows"] and all("Pending" in r[8] for r in m["rows"]):
-            # Same-day run: the signals are too recent for any trade to have closed. Say so plainly,
-            # otherwise the empty statistics look like a failed backtest.
-            notes.append(
-                f"Nothing can be scored yet: these buy signals are from {m['start']} and no later trading "
-                f"session has finished, so no trade has had time to close. Run this backtest again after the "
-                f"next market close (results keep filling in through {m['end']}). "
-                f"To test the strategy on past prices now, choose a Date Range."
-            )
+        if waiting:
+            count = len(m["rows"])
+            notes = [f"Awaiting exit prices · {count} pending · 0 closed trades."]
+            notes.append("Nothing can be scored yet.")
+            if info.get("completed_sessions") == 0:
+                notes.append(f"These signals entered at the {m['start']} close. No later trading session has completed yet.")
+            else:
+                notes.append("These positions have not reached an observable exit yet.")
+            notes.append(f"Saved signal dates tests forward outcomes from the signal close, up to {m['end']}. "
+                         "It cannot use future prices. Click Run Backtest again after later market sessions to refresh the price snapshot. "
+                         "For a historical backtest now, open Date Range and choose past dates ending on or before the saved run's market-data date.")
         if info.get("symbols"):
             notes.append("Starting capital is split equally across the selected tickers. The ticker list is fixed for the entire replay.")
         if info.get("warmup_sessions"):
@@ -659,7 +673,7 @@ def controls(runs, rid, info, symbols, enabled, fields):
         + "'></label>"
         "<small>Choose 4–252 trading sessions. You can enter the dates in either order. "
         + (f"This run has data through {esc(cutoff)}. " if cutoff else "")
-        + "Leave both blank to use saved signals.</small>"
+        + "Leave both blank to track forward outcomes from saved signals; recent signals may still be pending.</small>"
         "</div></details>"
         "<button class='vb-run' type='submit'"
         + ("" if runs and enabled else " disabled")

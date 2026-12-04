@@ -88,9 +88,9 @@ class ResultsSummary(unittest.TestCase):
         job = cohort_job(profit_target_pct=2.0)
         job["result"]["outcomes"] = {s: ["Pending exit"] * 2 for s in job["result"]["outcomes"]}
         text = summary(job)
-        self.assertTrue(text.startswith("Backtest completed · 3 pending. Nothing can be scored yet: these buy "
-                                        "signals are from 2026-10-02 and no later trading session has finished"), text)
-        self.assertIn("through 2026-10-05). To test the strategy on past prices now, choose a Date Range.", text)
+        self.assertTrue(text.startswith("Awaiting exit prices · 3 pending · 0 closed trades. Nothing can be scored yet."), text)
+        self.assertIn("up to 2026-10-05", text)
+        self.assertIn("open Date Range", text)
         # One closed trade is enough: the ordinary summary applies.
         job["result"]["outcomes"]["ABC"] = [3.77, 4.5]
         self.assertNotIn("Nothing can be scored yet", summary(job))
