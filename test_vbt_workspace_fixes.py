@@ -84,6 +84,18 @@ class ResultsSummary(unittest.TestCase):
         self.assertTrue(target.startswith("Backtest completed. A win means the price reached 2% above entry"), target)
         self.assertTrue(summary(cohort_job(profit_target_pct=2.0)).startswith("Backtest completed · 0 pending. A win"))
 
+    def test_a_same_day_run_explains_why_nothing_is_scored(self):
+        job = cohort_job(profit_target_pct=2.0)
+        job["result"]["outcomes"] = {s: ["Pending exit"] * 2 for s in job["result"]["outcomes"]}
+        text = summary(job)
+        self.assertTrue(text.startswith("Backtest completed · 3 pending. Nothing can be scored yet: these buy "
+                                        "signals are from 2026-10-02 and no later trading session has finished"), text)
+        self.assertIn("through 2026-10-05). To test the strategy on past prices now, choose a Date Range.", text)
+        # One closed trade is enough: the ordinary summary applies.
+        job["result"]["outcomes"]["ABC"] = [3.77, 4.5]
+        self.assertNotIn("Nothing can be scored yet", summary(job))
+        self.assertNotIn("Nothing can be scored yet", summary(replay_job()))
+
     def test_replay_notes_wait_for_a_finished_backtest(self):
         basket = dict(symbols=["ABC", "XYZ"], warmup_sessions={"ABC": 3})
         self.assertEqual(summary(replay_job(result=False, **basket)),
