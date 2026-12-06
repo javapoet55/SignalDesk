@@ -177,8 +177,31 @@ def candle_days(value):
     return days
 
 
+def buy_signals(manager, strategy, text):
+    """The buy conditions to backtest for a strategy: the names picked on the form, or its own default.
+
+    A strategy offers a choice by declaring SIGNALS. Returns [] for one that has a single buy condition."""
+    spec = manager.meta().get(strategy, {})
+    declared = spec.get("signals") or []
+    picked = list(dict.fromkeys(s.strip() for s in (text or "").split(",") if s.strip()))
+    if not declared:
+        if picked:
+            raise ValueError("This strategy has a single buy condition. Clear the Buy signals box.")
+        return []
+    if not picked:
+        return list(spec.get("signals_default") or declared[:1])
+    wanted = {s.lower() for s in picked}
+    unknown = [s for s in picked if s.lower() not in {name.lower() for name in declared}]
+    if unknown:
+        raise ValueError(f"Unknown buy signal {', '.join(unknown)}. This strategy offers: {', '.join(declared)}.")
+    return [name for name in declared if name.lower() in wanted]
+
+
 def replay(st, meta, cache, symbol, sessions, candle_days=1):
     strategy = st.meta().get(meta["strategy"], {})
+    signals = meta.get("signals") or []
+    if not set(signals) <= set(strategy.get("signals") or []):
+        raise ValueError("This strategy does not offer the chosen buy signals. Upload it again, then pick from its list.")
     if candle_days > 1 and not strategy.get("candles"):
         raise ValueError(
             "This strategy only works on daily price bars. A strategy opts in to longer bars with a CANDLE_DAYS setting."
@@ -227,6 +250,8 @@ def replay(st, meta, cache, symbol, sessions, candle_days=1):
                 args += ["--candle-label", sm.candles_label(f"{candle_days}d")]
             if candle_days > 1:
                 args += ["--candle-days", str(candle_days)]
+            if signals:
+                args += ["--signals", ",".join(signals)]
             timeout = replay_timeout(st)
             code, _ = sm.run_sandboxed(args, work, log, timeout, timeout, st.mem_mb)
             symbol_count = 1 if isinstance(symbol, str) else len(symbol)
@@ -438,7 +463,7 @@ def custom_dataset(manager, history, meta, symbols, interval, holds, fee, bar_da
                 symbol=symbol if isinstance(symbol, str) else f"{len(symbols)} symbols",
                 observed_days=len(bars if isinstance(symbol, str) else bars[symbols[0]]),
                 holds=holds, fee_bps=fee, source="Historical date-range replay",
-                warmup_sessions=warmup, candle_days=bar_days)
+                warmup_sessions=warmup, candle_days=bar_days, buy_signals=meta.get("signals") or [])
 
 
 def dataset(
@@ -452,6 +477,7 @@ def dataset(
     sessions=None,
     interval=None,
     candle_days=1,
+    signals=None,
 ):
     symbols = [symbol] if isinstance(symbol, str) else symbol
     if (
@@ -484,6 +510,8 @@ def dataset(
     ):
         raise ValueError("Choose a completed strategy run with daily closing prices.")
     version = meta.get("strategy_sha256")
+    if signals:
+        meta = dict(meta, signals=signals)  # the buy conditions picked for this replay
     snapshot = json.loads(cache.read_text())
     history = snapshot["history"]
     if candle_days > 1 and interval is None:
@@ -519,6 +547,7 @@ def dataset(
             warmup_sessions=warmup_sessions,
             skipped_symbols=skipped,
             candle_days=candle_days,
+            buy_signals=signals or [],
         )
     bars = []
     for day, prices in sorted(history.items()):
@@ -558,6 +587,7 @@ def dataset(
             fee_bps=fee,
             source="Historical Python replay",
             warmup_sessions=warmup_sessions,
+            buy_signals=signals or [],
         )
     from paper_trading.market import exchange
 

@@ -3,6 +3,7 @@
 import copy
 import csv
 import io
+import json
 import re
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -114,6 +115,16 @@ def submit_all(st, fields, buys):
     if custom:
         custom_history, custom_meta = backtests.custom_prices(
             st, fields.get("custom_strategy"), symbols, (start, end), holds, fee)
+    # Buy signals: blank leaves the strategy's own default (its STATUS_ON setting) in force.
+    signals = []
+    if (fields.get("buy_signals") or "").strip():
+        rule = custom_meta["strategy"] if custom else sm.read_meta(st.results_dir / rid).get("strategy", "")
+        signals = backtests.buy_signals(st, rule, fields["buy_signals"])
+        if not custom and not start and signals != backtests.buy_signals(st, rule, ""):
+            raise ValueError("Choose a date range to pick buy signals. "
+                             "Saved signal dates keep the buy condition the run was made with.")
+    if custom:
+        custom_meta["signals"] = signals
 
     def prepare(bar_days):
         if custom:
@@ -131,6 +142,7 @@ def submit_all(st, fields, buys):
             st,
             interval=(start, end) if start else None,
             **({"candle_days": bar_days} if bar_days > 1 else {}),
+            **({"signals": signals} if signals and start else {}),
         )
 
     def partial(err, keys):
@@ -541,6 +553,7 @@ def report(job, key, m, window):
             ("Stop loss", f"{info['stop_loss_pct']:g}%" if info.get("stop_loss_pct") else "—"),
             ("Holding period", ("Up to " if info.get("exit_on_target") else "") + holding_label(m["hold"]) if m else "—"),
             ("Signals", info.get("source", "—")),
+            *([("Buy signals", ", ".join(info["buy_signals"]))] if info.get("buy_signals") else []),
             (
                 "Engine",
                 "VectorBT PRO " + str(job["result"]["engine"]) if m else "VectorBT PRO",
@@ -628,7 +641,26 @@ BAR_LIST = r"\s*[1-5]\s*(,\s*[1-5]\s*)*,?\s*"
 PERCENT_LIST = r"\s*\d*\.?\d+\s*(,\s*\d*\.?\d+\s*)*,?\s*"
 
 
-def controls(runs, rid, info, symbols, enabled, fields, strategies=()):
+def signal_picker(choices, current, value):
+    """The Buy signals control: which of a strategy's named buy conditions the backtest trades.
+
+    `choices` maps a strategy to its {"signals", "default"} lists. Nothing is shown when no strategy
+    on the page offers a choice. The box is one comma-separated value; the script adds checkboxes."""
+    if not choices:
+        return ""
+    offered = current in choices
+    return (
+        f"<div class='vb-signals' data-strategy='{esc(current)}' data-signals='{esc(json.dumps(choices))}'"
+        + ("" if offered else " hidden") + ">"
+        f"<label>Buy signals<input name='buy_signals' value='{esc(value)}' placeholder='Strategy default'"
+        + ("" if offered else " disabled")
+        + " title='Which of the strategy&#39;s buy conditions to trade, separated by commas. "
+        "Leave blank for the strategy&#39;s own default. A signal on any chosen condition counts as a buy.'></label>"
+        "<span class='vb-signal-boxes'></span></div>"
+    )
+
+
+def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_choices=None):
     custom = rid == "custom"
     opts = "".join(
         f"<option value='{esc(r['id'])}'"
@@ -650,6 +682,11 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=()):
         if not custom and selected_symbols and set(selected_symbols) == set(symbols):
             value = "ALL"
     commission = fields.get("commission", format(info.get("fee_bps", 0) / 100, "g"))
+    current_rule = rule if custom else next((r["strategy"] for r in runs if r["id"] == rid), "")
+    if custom and current_rule not in strategies:
+        current_rule = strategies[0] if strategies else ""
+    signals_box = signal_picker(signal_choices or {}, current_rule or "",
+                                fields.get("buy_signals", ", ".join(info.get("buy_signals") or [])))
     target = fields.get("profit_target_pct", info.get("profit_target_pct") or "")
     stop = fields.get("stop_loss_pct", info.get("stop_loss_pct") or "")
     bar_days = str(fields.get("candle_days", info.get("candle_days") or 1)).strip() or "1"
@@ -675,6 +712,7 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=()):
     return (
         f"<form class='vb-card vb-controls' action='/vectorbt/run' method='post'><div><label>Strategy<select name='rid' required "
         f"onchange=\"location.href='/vectorbt?rid='+encodeURIComponent(this.value)\">{opts}</select></label>{rule_picker}</div>"
+        + signals_box +
         "<details class='vb-picker'><summary>Symbols<span id='vb-chips'></span></summary><div>"
         f"<label>Symbols<input name='symbols' aria-label='Symbols' value='{esc(value)}' required placeholder='{('AAPL, MSFT' if custom else 'ALL or comma-separated tickers')}'></label>"
         f"<div class='vb-options'>{options}</div></div></details>"
@@ -728,7 +766,7 @@ def coverage_options(error, fields):
     forms = []
     for label, values in options:
         inputs = "".join(f"<input type='hidden' name='{name}' value='{esc(values.get(name, ''))}'>"
-                         for name in ("rid", "custom_strategy", "symbols", "start", "end", "holds", "profit_target_pct", "stop_loss_pct", "candle_days", "compare_bars", "commission")
+                         for name in ("rid", "custom_strategy", "buy_signals", "symbols", "start", "end", "holds", "profit_target_pct", "stop_loss_pct", "candle_days", "compare_bars", "commission")
                          if name in values)
         forms.append(f"<form method='post' action='/vectorbt/run'>{inputs}<button type='submit'>{esc(label)}</button></form>")
     return "<div class='vb-recovery'>" + "".join(forms) + "</div>" if forms else ""
@@ -797,8 +835,11 @@ def page(host, query, fields=None, error=""):
     defaults = info if rid == info.get("run") else {}
     if defaults and m:
         defaults.update(_start=m["start"], _end=m["end"], _hold=m["hold"])
+    offered = backtests.custom_strategies(st) if rid == "custom" else [r["strategy"] for r in runs if r["id"] == rid]
+    choices = {name: {"signals": meta["signals"], "default": meta.get("signals_default") or meta["signals"][:1]}
+               for name, meta in st.meta().items() if name in offered and meta.get("signals")}
     form = controls(runs, rid, defaults, symbols, enabled, fields or {},
-                    backtests.custom_strategies(st) if rid == "custom" else ())
+                    backtests.custom_strategies(st) if rid == "custom" else (), choices)
     html = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>VectorBT PRO Backtesting · Finviz Agent</title>"
@@ -1019,6 +1060,29 @@ function syncHold(){
 }
 targetField.addEventListener('input',syncHold);
 syncHold();
+// Buy signals: a strategy that names its buy conditions (SIGNALS) gets one checkbox per name.
+const signalWrap=form.querySelector('.vb-signals');
+if(signalWrap){
+  const signalMap=JSON.parse(signalWrap.dataset.signals), signalInput=form.elements.buy_signals, signalBoxes=signalWrap.querySelector('.vb-signal-boxes');
+  const signalRule=()=>form.elements.custom_strategy?form.elements.custom_strategy.value:signalWrap.dataset.strategy;
+  const drawSignals=reset=>{
+    const spec=signalMap[signalRule()];
+    signalWrap.hidden=!spec; signalInput.disabled=!spec;
+    if(!spec){signalBoxes.replaceChildren(); return;}
+    const typed=signalInput.value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+    const picked=new Set((reset||!typed.length)?spec.default.map(s=>s.toLowerCase()):typed);
+    const write=()=>{signalInput.value=[...signalBoxes.querySelectorAll('input')].filter(b=>b.checked).map(b=>b.value).join(', ');};
+    signalBoxes.replaceChildren(...spec.signals.map(name=>{
+      const label=document.createElement('label'), box=document.createElement('input');
+      box.type='checkbox'; box.value=name; box.checked=picked.has(name.toLowerCase());
+      box.addEventListener('change',()=>{ if(!signalBoxes.querySelector('input:checked')) box.checked=true; write(); });
+      label.append(box,name); return label;
+    }));
+    write(); signalInput.hidden=true;
+  };
+  form.elements.custom_strategy?.addEventListener('change',()=>drawSignals(true));
+  drawSignals(false);
+}
 // Several targets or stops make one backtest per pairing. Say how many before the click.
 const stopField=form.elements.stop_loss_pct, runButton=form.querySelector('.vb-run'), compareHelp=document.querySelector('#vb-compare-help');
 const entries=field=>new Set(field.value.split(',').map(v=>Number(v)).filter(v=>v>0)).size;
@@ -1124,6 +1188,7 @@ CSS = """
 .vb-app .vb-controls summary{padding:0;margin:0;color:var(--sd-ink);font-weight:400}
 .vb-app .vb-controls details{position:relative;margin:0;padding:0;border:0;background:none}
 .vb-picker>div{position:absolute;top:100%;left:0;z-index:4;width:min(270px,80vw);padding:12px;background:var(--sd-card);border:1px solid var(--edge);border-radius:8px}
+.vb-signals[hidden]{display:none}.vb-signal-boxes{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;min-height:38px}.vb-signal-boxes label{display:flex;gap:6px;align-items:center;font-weight:600}.vb-signal-boxes input{width:16px;height:16px;accent-color:var(--green)}
 .vb-options{max-height:235px;overflow:auto;margin-top:8px}.vb-options label{display:flex;gap:9px;align-items:center;padding:4px}.vb-options input[type=checkbox]{width:16px;height:16px;accent-color:var(--green)}
 #vb-chips{display:flex;align-items:center;gap:4px;cursor:pointer;overflow:hidden;padding:4px 8px;box-sizing:border-box;height:38px;background:var(--bg);border:1px solid var(--edge);border-radius:7px}#vb-chips:after{content:'⌄';margin-left:auto}#vb-chips b{font-size:12px;border-radius:5px;background:var(--jsoft);padding:3px 6px}
 .vb-kpi strong.positive{color:var(--green)}.vb-kpi strong.negative{color:var(--red)}
