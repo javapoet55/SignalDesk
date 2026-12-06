@@ -599,6 +599,9 @@ class StrategyManager:
                 m[name]["candles"] = True
             if isinstance(result.get("timeframes"), list):
                 m[name]["timeframes"] = result["timeframes"]
+            if isinstance(result.get("signals"), list) and isinstance(result.get("signals_default"), list):
+                m[name]["signals"] = result["signals"]
+                m[name]["signals_default"] = result["signals_default"]
             for key in ("title", "description"):
                 if isinstance(result.get(key), str) and result[key]:
                     m[name][key] = result[key]

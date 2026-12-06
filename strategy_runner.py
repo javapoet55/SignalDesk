@@ -79,6 +79,9 @@ def script_settings(mod) -> Dict[str, List[str]]:
     return {"cache": cache, "out": outdir, "other": other}
 
 
+SIGNAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _+\-]{0,23}")  # one buy-signal name a strategy declares in SIGNALS
+
+
 def detect(mod) -> dict:
     if callable(getattr(mod, "finviz_signals", None)):
         return {"kind": "generic", "missing": []}
@@ -125,6 +128,24 @@ def cmd_check(path: Path) -> int:
                               + ", ".join(allowed) + f"; this file has {tfs!r}."}))
             return 0
         info["timeframes"] = sorted(set(tfs), key=allowed.index)  # extra bar sizes the agent supplies
+    names = getattr(mod, "SIGNALS", None)
+    if info.get("kind") == "generic" and names is not None:
+        # Named buy conditions (the labels on the chart) a backtest can choose between. The strategy
+        # reports Status BUY when any name in its STATUS_ON setting fired.
+        ok = (isinstance(names, (list, tuple)) and 1 <= len(names) <= 12 and len(set(names)) == len(names)
+              and all(isinstance(n, str) and SIGNAL_NAME.fullmatch(n) for n in names))
+        if not ok:
+            print(json.dumps({"kind": None, "error": "SIGNALS must list 1 to 12 different buy-signal names "
+                              "(letters, digits, spaces, + - _, up to 24 characters each); "
+                              f"this file has {names!r}."}))
+            return 0
+        on = getattr(mod, "STATUS_ON", None)
+        if not isinstance(on, (list, tuple)) or not on or not set(on) <= set(names):
+            print(json.dumps({"kind": None, "error": "A strategy with SIGNALS also needs STATUS_ON, a list of the "
+                              f"names from SIGNALS that count as a buy by default; this file has {on!r}."}))
+            return 0
+        info["signals"] = list(names)
+        info["signals_default"] = [n for n in names if n in on]
     for attr, key, cap in (("TITLE", "title", 80), ("DESCRIPTION", "description", 200)):
         v = getattr(mod, attr, None)
         if isinstance(v, str) and v.strip():
@@ -499,6 +520,11 @@ def replay_daily(a) -> int:
         if a.candle_label and isinstance(getattr(mod, "CANDLE_DAYS", None), int):
             mod.CANDLE_DAYS = 1
             mod.CANDLE_LABEL = a.candle_label
+        if getattr(a, "signals", None):
+            picked = a.signals.split(",")
+            if not set(picked) <= set(getattr(mod, "SIGNALS", ())):
+                raise ValueError("The strategy does not offer the buy signal " + ", ".join(picked) + ".")
+            mod.STATUS_ON = tuple(picked)  # the buy conditions chosen for this backtest
         rows = mod.finviz_signals(
             symbols.copy(), day, {"tickers": cache.get("tickers", []), "history": past}
         )
@@ -546,6 +572,7 @@ def main(argv=None) -> int:
     replay.add_argument("--sessions", type=int, choices=range(4, 253), required=True)
     replay.add_argument("--candle-label")
     replay.add_argument("--candle-days", type=int, choices=range(1, 6), default=1)
+    replay.add_argument("--signals")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "replay":
