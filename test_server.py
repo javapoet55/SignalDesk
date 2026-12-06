@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import schedules as sc
@@ -651,6 +652,23 @@ if __name__ == "__main__":
 class TestChangeGuard(unittest.TestCase):
     """Every configuration change needs a fresh emailed code, including the newer ones (TV link, preset Keep,
     usual top per screen, candle size on schedules). Uses the real rule, not the feature-test shortcut."""
+
+    def test_code_resend_at_thirty_seconds(self):
+        otp = sv.otp
+        with (patch.object(otp, "configured", return_value=True), patch.object(otp, "_email") as email,
+              patch.object(otp, "_SENDS", []), patch.object(otp, "_PENDING", {}), patch.object(otp, "_FAILURES", []),
+              patch.object(otp.time, "time", return_value=1000) as clock):
+            first = otp.start(purpose="change:test")
+            for elapsed, expected in ((0, "30 seconds"), (29.9, "1 second")):
+                clock.return_value = 1000 + elapsed
+                with self.assertRaisesRegex(otp.OTPError, f"wait {expected} before"):
+                    otp.start(previous=first, purpose="change:test")
+            email.assert_called_once()
+            clock.return_value = 1030
+            second = otp.start(previous=first, purpose="change:test")
+            self.assertEqual(email.call_count, 2)
+            self.assertFalse(otp.pending(first, purpose="change:test"))
+            self.assertTrue(otp.pending(second, purpose="change:test"))
 
     def test_rule_covers_every_configuration_change(self):
         label = _REAL_PROTECTED_CHANGE_LABEL

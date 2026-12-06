@@ -2432,7 +2432,7 @@ def render_change(change=None, message: str = "") -> str:
                 f"<button type='submit' class='btn2'>{'Resend code' if change.challenge else 'Send code'}</button></form>"
                 f"<form method='post' action='/confirm-change/cancel'><input type='hidden' name='id' value='{id}'>"
                 "<button type='submit' class='btn2'>Cancel change</button></form></div>"
-                "<p class='muted small'>Wait 60 seconds between code requests. A new pending change replaces any earlier one.</p>")
+                f"<p class='muted small'>Wait {otp.RESEND_WAIT} seconds between code requests. A new pending change replaces any earlier one.</p>")
     out += "<p><a href='/strategies'>Back to strategies</a> · <a href='/'>Back to scans</a></p></section></main></body></html>"
     return out
 
@@ -2512,7 +2512,7 @@ def render_login(message: str = "", signed_out: bool = False, verify: bool = Fal
             "<span aria-hidden='true'>→</span></button></form>"
             "<form method='post' action='/verify/resend'><button class='linkbtn' type='submit' "
             "style='padding-top:18px'>Resend code</button></form>"
-            "<p class='login-help'>Wait 60 seconds between requests. Check your spam folder.</p>"
+            f"<p class='login-help'>Wait {otp.RESEND_WAIT} seconds between requests. Check your spam folder.</p>"
             "<p class='login-help'><a href='/login'>Back to sign in</a></p>") if verify else None
     result = ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Sign in · FinViz Agent</title>"

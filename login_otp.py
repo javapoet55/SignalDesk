@@ -1,6 +1,7 @@
 """Server-side email OTP. Never log codes or pass them to the browser."""
 import hashlib
 import hmac
+import math
 import os
 import json
 import secrets
@@ -12,7 +13,7 @@ import urllib.request
 from email.message import EmailMessage
 
 TTL = 300
-RESEND_WAIT = 60
+RESEND_WAIT = 30
 MAX_ATTEMPTS = 5
 _KEY = secrets.token_bytes(32)
 _LOCK = threading.Lock()
@@ -108,7 +109,9 @@ def start(previous='', purpose='login', description='Sign in to Signal desk'):
         if len(_SENDS) >= 5:
             raise OTPError('Email limit reached. Try signing in again in an hour.')
         if _SENDS and now - _SENDS[-1] < RESEND_WAIT:
-            raise OTPError('Please wait 60 seconds before requesting another code.')
+            remaining = math.ceil(RESEND_WAIT - (now - _SENDS[-1]))
+            unit = 'second' if remaining == 1 else 'seconds'
+            raise OTPError(f'Please wait {remaining} {unit} before requesting another code.')
         _SENDS.append(now)
     _email(code, description)
     with _LOCK:
