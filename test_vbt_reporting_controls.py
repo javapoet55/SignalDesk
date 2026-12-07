@@ -1,5 +1,6 @@
 import io
 import os
+import threading
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
@@ -108,6 +109,28 @@ class BacktestDuration(unittest.TestCase):
 
 
 class DowBenchmark(unittest.TestCase):
+    def test_slow_feed_does_not_block_navigation_or_duplicate_downloads(self):
+        started, release = threading.Event(), threading.Event()
+
+        def slow_download():
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("page waited for benchmark")
+            return {"2026-07-01": 50000}
+
+        with patch.object(dow_benchmark, "_download", side_effect=slow_download) as fetch, \
+             patch.object(dow_benchmark, "_refresh_at", 0), patch.object(dow_benchmark, "_closes", {}):
+            worker = dow_benchmark.refresh_if_due()
+            try:
+                self.assertTrue(started.wait(1))
+                self.assertEqual(dow_benchmark.equity(["2026-07-01"], 100000), [])
+                self.assertIs(dow_benchmark.refresh_if_due(), worker)
+            finally:
+                release.set()
+                worker.join(2)
+            self.assertEqual(dow_benchmark.equity(["2026-07-01"], 100000), [100000])
+            fetch.assert_called_once()
+
     def test_neutral_start_exact_trading_dates_and_stale_cache(self):
         days = ["2026-07-01", "2026-07-02", "2026-07-06"]
         csv = b"observation_date,DJIA\n2026-07-01,50000\n2026-07-02,50500\n2026-07-03,.\n2026-07-06,51000\n"
@@ -120,6 +143,7 @@ class DowBenchmark(unittest.TestCase):
                 side_effect=[io.BytesIO(csv), OSError()],
             ) as fetch,
         ):
+            dow_benchmark.refresh_if_due().join(2)
             self.assertEqual(
                 dow_benchmark.equity(days, 100000), [100000, 101000, 102000]
             )
@@ -127,6 +151,9 @@ class DowBenchmark(unittest.TestCase):
             self.assertEqual(fetch.call_count, 1)
             with patch("dow_benchmark.time.monotonic", return_value=4000):
                 self.assertEqual(dow_benchmark.equity(days, 100000)[-1], 102000)
+                worker = dow_benchmark.refresh_if_due()
+                if worker:
+                    worker.join(2)
                 self.assertEqual(fetch.call_count, 2)
 
 
