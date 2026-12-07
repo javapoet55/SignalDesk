@@ -366,6 +366,7 @@ class Browser(unittest.TestCase):
 
         with (patch.dict(os.environ, VBT_SERVICE_URL="http://vbt.invalid", VBT_SERVICE_TOKEN="fixture"),
               patch("backtests.service", side_effect=service), patch("dow_benchmark.equity", return_value=[]),
+              patch("vectorbt_workspace.eligible", return_value=[{"id": INFO["run"], "strategy": INFO["strategy"]}]),
               patch("vectorbt_workspace.submit_all", return_value=pair) as submit,
               patch("vectorbt_workspace.POLL_SECONDS", 1), sync_playwright() as pw):
             browser = pw.chromium.launch(channel="chrome")
@@ -378,9 +379,6 @@ class Browser(unittest.TestCase):
             page.locator("[name=password]").fill("pw-123")
             page.locator("form.login-form button[type=submit]").click()
             page.goto(base + "/vectorbt?job=" + KEY)
-            # The fixture has no saved strategy runs, which disables the button; the server is patched, so enable it.
-            page.evaluate("document.querySelector('.vb-run').disabled=false;"
-                          "document.querySelector('[name=rid]').innerHTML='<option value=r selected>r</option>'")
             button, help_text = page.locator(".vb-run"), page.locator("#vb-compare-help")
             self.assertIn("Run Backtest", button.inner_text())
             self.assertTrue(help_text.is_hidden())
