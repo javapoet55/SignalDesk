@@ -366,7 +366,7 @@ class Browser(unittest.TestCase):
 
         with (patch.dict(os.environ, VBT_SERVICE_URL="http://vbt.invalid", VBT_SERVICE_TOKEN="fixture"),
               patch("backtests.service", side_effect=service), patch("dow_benchmark.equity", return_value=[]),
-              patch("vectorbt_workspace.eligible", return_value=[{"id": INFO["run"], "strategy": INFO["strategy"]}]),
+              patch("vectorbt_workspace.eligible", return_value=[{"id": "2026-10-31_160000_daily", "strategy": "daily"}]),
               patch("vectorbt_workspace.submit_all", return_value=pair) as submit,
               patch("vectorbt_workspace.POLL_SECONDS", 1), sync_playwright() as pw):
             browser = pw.chromium.launch(channel="chrome")
