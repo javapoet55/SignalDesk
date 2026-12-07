@@ -19,6 +19,52 @@ except ImportError:
     sync_playwright and os.getenv("PORTAL_BROWSER_TEST"), "optional Chrome suite"
 )
 class WorkspaceFlow(unittest.TestCase):
+    def test_use_all_tickers_from_latest_scan(self):
+        server = LiveServer()
+        self.addCleanup(server.close)
+        latest = server.app.settings.reports_dir / "latest_tickers.txt"
+        tickers = [f"T{i:03d}" for i in range(689)]
+        with (
+            patch.dict(os.environ, VBT_SERVICE_URL="http://fixture.invalid", VBT_SERVICE_TOKEN="fixture"),
+            patch("backtests.service", return_value=[]),
+            patch("backtests.custom_strategies", return_value=["daily"]),
+            patch("vectorbt_workspace.submit_all", side_effect=ValueError("Fixture submission")) as submit,
+            sync_playwright() as pw,
+        ):
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            base = f"http://127.0.0.1:{server.port}"
+            page.goto(base + "/login")
+            page.locator("[name=username]").fill("admin")
+            page.locator("[name=password]").fill("pw-123")
+            page.locator("form.login-form button[type=submit]").click()
+            page.goto(base + "/vectorbt?rid=custom")
+            page.locator(".vb-picker summary").click()
+            symbols = page.get_by_role("textbox", name="Symbols")
+            symbols.fill("AAPL")
+            choose = page.get_by_role("button", name="Use all tickers from latest scan")
+            choose.click()
+            page.get_by_text("No scan is available yet.").wait_for()
+            self.assertEqual(symbols.input_value(), "AAPL")
+            latest.write_text("Run: empty\n\n")
+            choose.click()
+            page.get_by_text("The latest scan has no tickers.").wait_for()
+            self.assertEqual(symbols.input_value(), "AAPL")
+            latest.write_text("Run: 2026-12-06 20:33 PST\n" + ",".join(tickers) + "\n")
+            choose.click()
+            page.get_by_text("689 selected · Run: 2026-12-06 20:33 PST").wait_for()
+            self.assertEqual(symbols.input_value().split(","), tickers)
+            page.locator(".vb-picker summary").click()
+            latest.write_text("Run: newer\nXYZ\n")
+            page.locator(".vb-dates summary").click()
+            page.locator("[name=start]").fill("2026-10-01")
+            page.locator("[name=end]").fill("2026-10-16")
+            page.locator(".vb-dates summary").click()
+            page.get_by_role("button", name="Run Backtest").click()
+            page.get_by_text("Fixture submission", exact=True).wait_for()
+            self.assertEqual(submit.call_args.args[1]["symbols"].split(","), tickers)
+            browser.close()
+
     def test_run_and_inspect_report(self):
         server = LiveServer()
         self.addCleanup(server.close)

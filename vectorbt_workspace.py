@@ -708,6 +708,10 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_ch
     if holds is None:
         holds = str(info["_hold"]) if "_hold" in info else ",".join(map(str, info.get("holds", [1])))
     presets = "".join(f"<option value='{h}'>{holding_label(h)}</option>" for h in (1, 2, 3, 5, 10, 20, 60))
+    scan_option = (
+        "<button type='button' class='vb-latest-scan'>Use all tickers from latest scan</button>"
+        "<small class='vb-scan-status' role='status'></small>" if custom else ""
+    )
     options = "".join(
         f"<label><input type='checkbox' value='{esc(v)}'>{esc(v)}</label>"
         for v in ([] if custom else ["ALL", *symbols])
@@ -721,7 +725,7 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_ch
         f"<h2 id='vb-config-title'>{icon('sliders')} Backtest Configuration</h2><div class='vb-config-fields'>"
         f"<details class='vb-picker'><summary><b class='vb-field-title'>{icon('database')} Symbols</b><span id='vb-chips'></span></summary><div>"
         f"<label>Symbols<input name='symbols' aria-label='Symbols' value='{esc(value)}' required placeholder='{('AAPL, MSFT' if custom else 'ALL or comma-separated tickers')}'></label>"
-        f"<div class='vb-options'>{options}</div></div></details>"
+        f"{scan_option}<div class='vb-options'>{options}</div></div></details>"
         f"<label><span id='vb-hold-label'>{'Maximum hold (trading days)' if target else 'Hold (trading days)'}</span>"
         f"<input name='holds' list='vb-holds' value='{esc(holds)}' required "
         "title='Enter one holding period, or comma-separated periods to compare'></label>"
@@ -1144,7 +1148,31 @@ function refreshSymbols(){
   if(!selected.length) chips.textContent='Choose symbols';
 }
 refreshSymbols();
-input.oninput=refreshSymbols;
+const scanButton=picker.querySelector('.vb-latest-scan');
+const scanStatus=picker.querySelector('.vb-scan-status');
+input.oninput=()=>{
+  refreshSymbols();
+  if(scanStatus) scanStatus.textContent='';
+};
+if(scanButton) scanButton.onclick=async ()=>{
+  const previous=input.value;
+  scanButton.disabled=true;
+  scanStatus.textContent='Loading latest scan…';
+  try {
+    const response=await fetch('/latest/tickers.txt',{cache:'no-store'});
+    if(response.status===404){scanStatus.textContent='No scan is available yet.';return;}
+    if(!response.ok || response.redirected) throw Error();
+    const [run,line='']=(await response.text()).split(/\\r?\\n/);
+    if(!run.startsWith('Run:')) throw Error();
+    const tickers=[...new Set(line.split(',').map(s=>s.trim().toUpperCase()).filter(Boolean))];
+    if(!tickers.length){scanStatus.textContent='The latest scan has no tickers.';return;}
+    if(input.value!==previous){scanStatus.textContent='Selection changed. Choose the latest scan again to replace it.';return;}
+    input.value=tickers.join(',');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    scanStatus.textContent=tickers.length+' selected · '+run;
+  } catch {scanStatus.textContent='Could not load the latest scan. Try again.';}
+  finally {scanButton.disabled=false;}
+};
 boxes.forEach(box=>box.onchange=()=>{
   let values=input.value.split(',').map(v=>v.trim().toUpperCase()).filter(v=>v && v!==box.value && v!=='ALL');
   if(box.checked) values=box.value==='ALL'?['ALL']:[...values,box.value];
@@ -1188,7 +1216,10 @@ for(const pop of [picker,dates]){
 document.querySelector('#vb-saved')?.addEventListener('click',()=>document.querySelector('#saved-backtests').open=true);
 form.addEventListener('invalid',e=>{if(dates.contains(e.target))dates.open=true;if(picker.contains(e.target))picker.open=true},true);
 function showRunning(button){button.setAttribute('aria-busy','true');button.textContent='Running…';button.disabled=true}
-form.onsubmit=()=>{updateRange(true);showRunning(runButton)};
+form.onsubmit=event=>{
+  if(scanButton?.disabled){event.preventDefault();picker.open=true;return;}
+  updateRange(true);showRunning(runButton);
+};
 if(VB_PENDING){showRunning(runButton);form.addEventListener('input',()=>{runButton.removeAttribute('aria-busy');runButton.disabled=false;syncCompare()},{once:true})}
 // The recovery buttons post their own forms. Show that the click was taken and block a second one,
 // because a repeated click cancels the request that is already being worked on.
@@ -1308,6 +1339,8 @@ CSS = """
   .vb-config-fields:has(details[open])>details[open] {grid-column:1/-1}
 }
 
+.vb-latest-scan {margin-top:10px;padding:8px 10px;border:1px solid var(--edge);border-radius:7px;background:var(--bg);color:var(--green);cursor:pointer}
+.vb-scan-status:not(:empty) {display:block;margin-top:6px;color:var(--sd-muted)}
 .vb-field-title {display:flex;align-items:center;gap:6px;font-weight:inherit}
 .vb-field-title .sd-icon {width:15px;height:15px;color:#adccd1}
 body:has(.vb-dashboard) .studio-bar {background:#04141b;color:#effafb;border-color:#29464e;border-radius:10px;padding:8px 14px}

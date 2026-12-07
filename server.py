@@ -2582,7 +2582,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         if ctype.startswith("text/html"):
             policy = self.CSP
-            if urllib.parse.urlsplit(self.path).path == "/strategies":
+            if urllib.parse.urlsplit(self.path).path in ("/strategies", "/vectorbt"):
                 policy += "; connect-src 'self'"
             self.send_header("Content-Security-Policy", policy)
         for k, v in (extra or {}).items():
