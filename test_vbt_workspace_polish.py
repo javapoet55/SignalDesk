@@ -9,7 +9,9 @@ from unittest.mock import patch
 
 import backtests
 import vectorbt_workspace as vb
-from strategy_runner import _day_candles, replay_daily
+import candle_grid
+from paper_trading.market import chart_sessions
+from strategy_runner import replay_daily
 
 
 class CandleBuilder(unittest.TestCase):
@@ -17,27 +19,51 @@ class CandleBuilder(unittest.TestCase):
         return {f"2026-10-{d:02d}": {"ABC": {"o": d, "h": d + 2, "l": d - 1, "c": d + 1, "v": 10}, "SPY": {"o": 1, "c": 1}}
                 for d in range(1, count + 1)}
 
-    def test_matches_the_run_time_candle_builder(self):
-        import finviz_prices
-
-        for count in (6, 7, 8):
-            history = self.history(count)
-            for sym in ("SPY",):
-                for bar in (history[d][sym] for d in history):
-                    bar.update(h=1, l=1, v=0)
-            for n in (2, 3, 5):
-                with self.subTest(count=count, n=n):
-                    expected = finviz_prices.day_candles({"tickers": [], "history": history}, n)["history"]
-                    days = sorted(history)[count % n:]
-                    self.assertEqual(_day_candles(history, ["ABC", "SPY"], n, days), expected)
+    def test_candles_follow_the_exchange_sessions_not_a_tickers_own_days(self):
+        history = self.history(10)
+        sessions = sorted(history)
+        for bar in (history[d]["SPY"] for d in history):
+            bar.update(h=1, l=1, v=0)
+        grid = candle_grid.candles(history, 4, sessions, sessions[-1])
+        # 10-09 and 10-10 end the session list (as a year's last sessions do): a short, complete candle
+        self.assertEqual(list(grid["history"]), ["2026-10-04", "2026-10-08", "2026-10-10"])
+        self.assertEqual(grid["starts"], {"2026-10-04": "2026-10-01", "2026-10-08": "2026-10-05",
+                                          "2026-10-10": "2026-10-09"})
+        self.assertEqual(grid["forming"], [])
+        self.assertEqual(grid["history"]["2026-10-10"]["ABC"], {"o": 9., "h": 12., "l": 8., "c": 11., "v": 20.})
+        self.assertEqual(grid["history"]["2026-10-08"]["ABC"], {"o": 5., "h": 10., "l": 4., "c": 9., "v": 40.})
+        self.assertEqual(grid["history"]["2026-10-04"]["SPY"], {"o": 1., "h": 1., "l": 1., "c": 1., "v": 0.})
 
     def test_missing_prices_do_not_move_a_tickers_boundaries(self):
-        history = self.history(10)
+        history = self.history(8)
         del history["2026-10-03"]["ABC"]
-        candles = _day_candles(history, ["ABC", "SPY"], 4, sorted(history))
-        self.assertEqual(list(candles), ["2026-10-04", "2026-10-08"])
-        self.assertEqual(candles["2026-10-04"], {"SPY": {"o": 1., "h": 1., "l": 1., "c": 1., "v": 0.}})
-        self.assertEqual(candles["2026-10-08"]["ABC"], {"o": 5., "h": 10., "l": 4., "c": 9., "v": 40.})
+        del history["2026-10-05"]["ABC"]
+        grid = candle_grid.candles(history, 4, sorted(history), "2026-10-08", ["ABC"])
+        self.assertEqual(list(grid["history"]), ["2026-10-04", "2026-10-08"])
+        # built from the bars the ticker has, as on the chart: 10-01, 10-02, 10-04 and 10-06..10-08
+        self.assertEqual(grid["history"]["2026-10-04"], {"ABC": {"o": 1., "h": 6., "l": 0., "c": 5., "v": 30.}})
+        self.assertEqual(grid["history"]["2026-10-08"], {"ABC": {"o": 6., "h": 10., "l": 5., "c": 9., "v": 30.}})
+
+    def test_the_candle_still_forming_on_the_as_of_day_is_left_out(self):
+        history = self.history(8)
+        grid = candle_grid.candles(history, 4, sorted(history), "2026-10-07")
+        self.assertEqual(list(grid["history"]), ["2026-10-04"])
+        self.assertEqual(grid["forming"], ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08"])
+        self.assertEqual(list(candle_grid.candles(history, 4, sorted(history), "2026-10-08")["history"]),
+                         ["2026-10-04", "2026-10-08"])
+
+    def test_a_bar_on_a_day_the_calendar_does_not_list_joins_the_next_sessions_candle(self):
+        history = self.history(8)
+        sessions = [d for d in sorted(history) if d != "2026-10-05"]  # 10-05 is not a session here
+        grid = candle_grid.candles(history, 2, sessions, "2026-10-08", ["ABC"])
+        self.assertEqual(list(grid["history"]), ["2026-10-02", "2026-10-04", "2026-10-07", "2026-10-08"])
+        self.assertEqual(grid["history"]["2026-10-04"]["ABC"]["c"], 5.)   # 10-03, 10-04 only
+        self.assertEqual(grid["history"]["2026-10-07"]["ABC"], {"o": 5., "h": 9., "l": 4., "c": 8., "v": 30.})
+
+    def test_max_candles_keeps_each_tickers_newest(self):
+        grid = candle_grid.candles(self.history(8), 2, sorted(self.history(8)), "2026-10-08", max_candles=3)
+        self.assertEqual(list(grid["history"]), ["2026-10-04", "2026-10-06", "2026-10-08"])
+        self.assertEqual(list(grid["starts"]), ["2026-10-04", "2026-10-06", "2026-10-08"])
 
 
 class ReplayOnLongerBars(unittest.TestCase):
@@ -58,7 +84,9 @@ class ReplayOnLongerBars(unittest.TestCase):
             from paper_trading.market import exchange
             sessions = [s.date().isoformat() for s in exchange().sessions_in_range("2026-06-22", asof)]
             history = {d: {"ABC": {"o": 10, "h": 11, "l": 9, "c": 10, "v": 1}} for d in sessions}
-            (root / "c.json").write_text(json.dumps({"history": history, "replay_calendar": sessions}))
+            # the replay is handed whole calendar years, so candles are counted from the year's first session
+            (root / "c.json").write_text(json.dumps({"history": history,
+                                                     "replay_calendar": chart_sessions("2026-06-22", asof)}))
             args = SimpleNamespace(strategy=str(root / "s.py"), cache=str(root / "c.json"), symbol="ABC", asof=asof,
                                    sessions=sum(d >= "2026-07-01" for d in sessions), output=str(root / "out.json"),
                                    candle_label=str(candle_days), candle_days=candle_days)
@@ -70,8 +98,9 @@ class ReplayOnLongerBars(unittest.TestCase):
         self.assertEqual(daily["days"], daily["buys"])
         four = self.run_replay(4)
         self.assertEqual(daily["days"], four["days"])
-        self.assertEqual(four["buys"], ["2026-07-07", "2026-07-13"])
-        self.assertEqual(self.run_replay(4, asof="2026-07-10")["buys"], ["2026-07-07"])
+        # 2026's 4-day candles on TradingView's grid end 06-25, 07-01, 07-08, 07-14 (07-03 is a holiday)
+        self.assertEqual(four["buys"], ["2026-07-01", "2026-07-08", "2026-07-14"])
+        self.assertEqual(self.run_replay(4, asof="2026-07-10")["buys"], ["2026-07-01", "2026-07-08"])
 
     def test_command_line_accepts_one_to_five(self):
         from strategy_runner import main

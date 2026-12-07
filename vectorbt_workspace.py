@@ -727,7 +727,7 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_ch
         "title='Enter one holding period, or comma-separated periods to compare'></label>"
         f"<datalist id='vb-holds'>{presets}<option value='1,5,10'>Compare 1, 5 and 10 days</option></datalist>"
         f"<label>Price bars<select name='candle_days' aria-label='Price bars' aria-describedby='vb-bar-help' title='Bar size used to calculate the signals. "
-        f"Longer bars need a date range and a strategy that supports them. Trades are always priced on daily bars.'>{bar_options}</select></label>"
+        f"Longer bars need a date range and a strategy that supports them, and are the same bars a TradingView chart shows (2D, 3D, ...): a signal counts on the day its bar closes. Trades are always priced on daily bars.'>{bar_options}</select></label>"
         f"<label>Compare bars<input name='compare_bars' inputmode='numeric' pattern='{BAR_LIST}' value='{esc(fields.get('compare_bars', ''))}' "
         "placeholder='e.g. 1, 2, 4' title='Optional. List bar sizes from 1 to 5 trading days, separated by commas, to run the backtest "
         "once on each and compare them. When filled, this replaces the Price bars choice.'></label>"

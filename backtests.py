@@ -407,10 +407,10 @@ def calendar_replay(manager, meta, cache, history, symbol, start, end, *, ticker
             "tickers": tickers if tickers is not None else json.loads(cache.read_text()).get("tickers", []),
         }
         if candle_days > 1:
-            start_day = max(min(hist), calendar.first_session.date().isoformat())
-            replay_cache["replay_calendar"] = [
-                d.date().isoformat() for d in calendar.sessions_in_range(start_day, expected[-1])
-            ]
+            from paper_trading.market import chart_sessions
+
+            # Whole calendar years: multi-day candles are counted from each year's first session.
+            replay_cache["replay_calendar"] = chart_sessions(min(hist), expected[-1])
         snapshot.write_text(json.dumps(replay_cache))
         snapshot.chmod(0o644)
         buys, days, version, warmup_sessions = replay(
