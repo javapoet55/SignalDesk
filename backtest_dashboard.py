@@ -170,6 +170,32 @@ def warmup_note(info):
     return "The strategy held cash during indicator warm-up for " + ", ".join(counts) + "."
 
 
+def bar_label(days):
+    """The size of the price bars a backtest was calculated on."""
+    return "Daily" if int(days or 1) == 1 else f"{int(days)}-day"
+
+
+def trade_extras(info):
+    """Headings of the per-trade columns added after the standard ones: which buy signal fired
+    (strategies that name their signals) and the price-bar size (historical replays)."""
+    if "dates" in info:  # A saved-signal basket: one buy condition on the run's own bars.
+        return []
+    return (["Signal"] if info.get("buy_signals") or info.get("signal_triggers") else []) + ["Price bars"]
+
+
+def trade_signal(info, symbol, entry, days):
+    """The buy signal behind one trade: the names that fired on its signal bar."""
+    fired = info.get("signal_triggers") or {}
+    day = entry
+    if info.get("entry_basis") != "signal_close" and entry in days and days.index(entry):
+        day = days[days.index(entry) - 1]  # Entered at the open after the signal bar.
+    names = (fired.get(symbol) or {}).get(day)
+    if names:
+        return " + ".join(names)
+    chosen = info.get("buy_signals") or []
+    return chosen[0] if len(chosen) == 1 else "—"
+
+
 def entry_label(info):
     return "Signal-day close" if info.get("entry_basis") == "signal_close" else "Next eligible open"
 
@@ -334,6 +360,7 @@ def result_html(job, refresh_path, hold_choice="", *, metrics_only=False):
             ),
             "half",
         )
+    bars_text = "Daily" if batch or int(info.get("candle_days") or 1) == 1 else bar_label(info["candle_days"]) + " bars"
     if info.get("entry_basis") == "signal_close":
         context += "<p class='muted'>Simulated entries use the closing price of the signal bar. This assumes a fill at the final close used to calculate the signal.</p>"
     if info.get("warmup_sessions"):
@@ -343,7 +370,7 @@ def result_html(job, refresh_path, hold_choice="", *, metrics_only=False):
     if not batch and full.get("open_trades"):
         context += f"<p class='muted'>Open at the end of the replay: {full['open_trades']}. Equity includes their closing valuations.</p>"
     out.append(
-        f"<div class='meta'>{e(start)} — {e(end)}<br><small>Daily · VectorBT PRO {e(result['engine'])}</small></div></header>{context}"
+        f"<div class='meta'>{e(start)} — {e(end)}<br><small>{e(bars_text)} · VectorBT PRO {e(result['engine'])}</small></div></header>{context}"
     )
     out.append(f"<p><a href='{e(refresh_path)}/copilot?hold={hold}'>Open AI Research Copilot →</a></p>")
     peak = CAPITAL
@@ -364,6 +391,12 @@ def result_html(job, refresh_path, hold_choice="", *, metrics_only=False):
             stopped = index < len(row_reasons) and row_reasons[index] == "stop"
             rows[index].append("Stopped" if stopped and group == "losses" else
                                {"wins": "Hit", "losses": "Missed", "unscored": "High unavailable", "pending": "—"}[group])
+    if not batch:
+        extras = trade_extras(info)
+        for row in rows:  # After the target outcome, so the standard columns keep their positions.
+            if "Signal" in extras:
+                row.append(trade_signal(info, row[0], row[2], days))
+            row.append(bar_label(info.get("candle_days")))
     stop_count = sum(reason == "stop" for reason in row_reasons)
     win_count, loss_count = row_groups.count("wins"), row_groups.count("losses")
     unscored = row_groups.count("unscored")
@@ -448,6 +481,8 @@ def result_html(job, refresh_path, hold_choice="", *, metrics_only=False):
                     ("Annualized return", fmt(annual, "pct")),
                     ("Sharpe ratio", fmt(sharpe)),
                     ("Fee per side", f"{info['fee_bps']:g} bps"),
+                    *([] if batch else [("Price bars", bar_label(info.get("candle_days")))]),
+                    *([("Buy signals", ", ".join(info["buy_signals"]))] if info.get("buy_signals") else []),
                 ]
             ),
             "stats",
@@ -492,6 +527,7 @@ def result_html(job, refresh_path, hold_choice="", *, metrics_only=False):
                     "Return",
                     "Status" if batch else "Hold time",
                     *(["Target outcome"] if target else []),
+                    *trade_extras(info),
                 ],
                 rows,
             )

@@ -9,9 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import backtest_dashboard
 import backtests
 import strategy_runner
 import vectorbt_workspace as vb
+from test_vbt_auto_refresh import DAYS, DONE, INFO
 
 # "Buy" fires on the 4th of the month and "BB" on the 5th.
 STRATEGY = '''
@@ -19,7 +21,8 @@ SIGNALS = ("Buy", "BB")
 STATUS_ON = ("Buy",)
 def finviz_signals(tickers, day, cache):
     fired = {"Buy": day.endswith("-04"), "BB": day.endswith("-05")}
-    return [dict(Ticker=t, Status="BUY" if any(fired[n] for n in STATUS_ON) else "NO SIGNAL") for t in tickers]
+    return [dict(Ticker=t, Status="BUY" if any(fired[n] for n in STATUS_ON) else "NO SIGNAL",
+                 Buy="Yes" if fired["Buy"] else "", BB="Yes" if fired["BB"] else "") for t in tickers]
 '''
 PLAIN = "def finviz_signals(tickers, day, cache):\n    return []\n"
 META = {"s": {"kind": "generic", "file": "s.py", "signals": ["Buy", "BB"], "signals_default": ["Buy"]},
@@ -121,7 +124,7 @@ class Submission(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
-    def replay(self, signals=None, meta=META):
+    def replay(self, signals=None, meta=META, fired=None):
         from strategy_runner import main
 
         def run_inline(args, cwd, log, *_):
@@ -136,12 +139,30 @@ class Replay(unittest.TestCase):
             st = SimpleNamespace(scripts_dir=root, timeout=900, mem_mb=512, meta=lambda: meta)
             request = {"strategy": "s", "asof": "2026-11-30", **({"signals": signals} if signals else {})}
             with patch("strategies.run_sandboxed", side_effect=run_inline), patch("strategies._chown_nobody"):
-                return sorted(backtests.replay(st, request, cache, "ABC", 6)[0])
+                extra = {} if fired is None else {"triggers": fired}
+                return sorted(backtests.replay(st, request, cache, "ABC", 6, **extra)[0])
 
     def test_the_chosen_conditions_decide_the_buy_days(self):
         self.assertEqual(self.replay(), ["2026-11-04"])
         self.assertEqual(self.replay(["BB"]), ["2026-11-05"])
         self.assertEqual(self.replay(["Buy", "BB"]), ["2026-11-04", "2026-11-05"])
+
+    def test_each_buy_day_records_the_signal_that_fired(self):
+        fired = {}
+        self.replay(["Buy", "BB"], fired=fired)
+        self.assertEqual(fired, {"ABC": {"2026-11-04": ["Buy"], "2026-11-05": ["BB"]}})
+        fired = {}
+        self.replay(["BB"], fired=fired)  # "Buy" also fired on the 4th, but it was not chosen
+        self.assertEqual(fired, {"ABC": {"2026-11-05": ["BB"]}})
+
+    def test_a_strategy_can_name_the_signals_in_one_field(self):
+        mod = SimpleNamespace(SIGNALS=("Buy", "BB", "BBB"), STATUS_ON=("BBB", "Buy"))
+        fired = lambda row: strategy_runner.fired_signals(mod, row)
+        self.assertEqual(fired({"Triggered": "BBB; Buy; BB"}), ["Buy", "BBB"])  # the strategy's order, active names only
+        self.assertEqual(fired({"Triggered": ["BBB"]}), ["BBB"])
+        self.assertEqual(fired({"Buy": True, "BBB": "yes", "BB": "Yes"}), ["Buy", "BBB"])
+        self.assertEqual(fired({"Buy": "", "BBB": "No"}), [])
+        self.assertEqual(strategy_runner.fired_signals(SimpleNamespace(), {"Buy": "Yes"}), [])
 
     def test_a_name_the_strategy_does_not_offer_is_refused(self):
         with self.assertRaisesRegex(ValueError, "does not offer the chosen buy signals"):
@@ -149,6 +170,44 @@ class Replay(unittest.TestCase):
         stale = {"s": dict(META["s"], signals=["Buy", "BB", "BBB"])}  # saved details are newer than the file
         with self.assertRaisesRegex(ValueError, r"The strategy does not offer the buy signal BBB\."):
             self.replay(["BBB"], stale)
+
+
+class TradeColumns(unittest.TestCase):
+    """Each trade in the report says which signal fired and which price bars it was calculated on."""
+
+    def metrics(self, **info):
+        job = {"inputs": dict(INFO, source="Historical date-range replay", **info), "result": DONE, "error": None}
+        return job, backtest_dashboard.result_html(job, "/x", metrics_only=True)
+
+    def test_signal_and_bars_follow_the_standard_columns(self):
+        # The fixture trade is entered on the 2nd day. With a next-open entry its signal bar is the 1st.
+        fired = {"ABC": {DAYS[0]: ["Buy", "BB"], DAYS[1]: ["BBB"]}}
+        job, m = self.metrics(buy_signals=["Buy", "BB", "BBB"], signal_triggers=fired, candle_days=2)
+        self.assertEqual(m["rows"][0][9:], ["Buy + BB", "2-day"])
+        self.assertEqual(vb.trade_headers(job["inputs"])[-2:], ["Signal", "Price bars"])
+        html = backtest_dashboard.result_html(job, "/x")
+        for text in ("<th scope='col'>Signal</th><th scope='col'>Price bars</th>",
+                     "<td class=''>Buy + BB</td><td class=''>2-day</td>", "2-day bars · VectorBT PRO test",
+                     "<dt>Price bars</dt><dd>2-day</dd>", "<dt>Buy signals</dt><dd>Buy, BB, BBB</dd>"):
+            self.assertIn(text, html)
+        csv_text = vb.export("csv", job["inputs"], m).decode("utf-8-sig")
+        self.assertEqual(csv_text.splitlines()[0].split(",")[-2:], ["Signal", "Price bars"])
+        self.assertEqual(csv_text.splitlines()[1].split(",")[-2:], ["Buy + BB", "2-day"])
+
+        _, m = self.metrics(buy_signals=["Buy", "BB", "BBB"], signal_triggers=fired, entry_basis="signal_close",
+                            profit_target_pct=2.0)
+        self.assertEqual(m["rows"][0][10:], ["BBB", "Daily"])  # after the target outcome in column 9
+        self.assertEqual(len(m["rows"][0]), 12)
+
+    def test_fallbacks(self):
+        _, m = self.metrics(buy_signals=["BB"])  # an older backtest: one condition chosen, nothing recorded
+        self.assertEqual(m["rows"][0][9:], ["BB", "Daily"])
+        _, m = self.metrics(buy_signals=["Buy", "BB"])
+        self.assertEqual(m["rows"][0][9:], ["—", "Daily"])
+        job, m = self.metrics()  # a strategy with a single buy condition
+        self.assertEqual(m["rows"][0][9:], ["Daily"])
+        self.assertEqual(vb.trade_headers(job["inputs"])[-1], "Price bars")
+        self.assertIn("<small>Daily · VectorBT PRO test</small>", backtest_dashboard.result_html(job, "/x"))
 
 
 class Report(unittest.TestCase):
@@ -162,6 +221,11 @@ class Report(unittest.TestCase):
         self.assertEqual(Research(**base).model_dump()["buy_signals"], [])
         with self.assertRaises(ValidationError):
             Research(**base, buy_signals=["x"] * 13)
+        fired = {"ABC": {"2026-11-03": ["Buy", "BB"]}}
+        self.assertEqual(Research(**base, signal_triggers=fired).model_dump()["signal_triggers"], fired)
+        self.assertEqual(Research(**base).model_dump()["signal_triggers"], {})
+        with self.assertRaises(ValidationError):
+            Research(**base, signal_triggers={"ABC": {"Nov 3": ["Buy"]}})
 
 
 if __name__ == "__main__":

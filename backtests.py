@@ -197,7 +197,9 @@ def buy_signals(manager, strategy, text):
     return [name for name in declared if name.lower() in wanted]
 
 
-def replay(st, meta, cache, symbol, sessions, candle_days=1):
+def replay(st, meta, cache, symbol, sessions, candle_days=1, triggers=None):
+    """Run the strategy over the sessions. `triggers`, when given, is filled with
+    {symbol: {buy day: [signal names that fired]}} for strategies that name their buy signals."""
     strategy = st.meta().get(meta["strategy"], {})
     signals = meta.get("signals") or []
     if not set(signals) <= set(strategy.get("signals") or []):
@@ -262,7 +264,7 @@ def replay(st, meta, cache, symbol, sessions, candle_days=1):
                 )
             if code:
                 raise ValueError(replay_failure(log, st.mem_mb))
-            if output.stat().st_size > 20000 * symbol_count:
+            if output.stat().st_size > 60000 * symbol_count:
                 raise ValueError(
                     "Historical Python replay returned more signal data than expected. Choose fewer sessions."
                 )
@@ -273,6 +275,13 @@ def replay(st, meta, cache, symbol, sessions, candle_days=1):
                 if isinstance(buys, dict)
                 else set(buys)
             )
+            if triggers is not None:
+                declared = set(strategy.get("signals") or [])
+                fired = result.get("triggers") or {}
+                for ticker, days in (fired if isinstance(buys, dict) else {symbol: fired}).items():
+                    kept = {day: [n for n in names if n in declared] for day, names in days.items()}
+                    if any(kept.values()):
+                        triggers[ticker] = {day: names for day, names in kept.items() if names}
             return signals, set(result["days"]), version, result["warmup_sessions"]
     finally:
         _REPLAY_SLOT.release()
@@ -301,7 +310,8 @@ class ReplayCoverageError(ValueError):
         super().__init__(message)
 
 
-def calendar_replay(manager, meta, cache, history, symbol, start, end, *, tickers=None, candle_days=1, skipped=None):
+def calendar_replay(manager, meta, cache, history, symbol, start, end, *, tickers=None, candle_days=1, skipped=None,
+                    triggers=None):
     """Replay the strategy over the NYSE sessions in a date range.
 
     Symbols in a basket that cannot be priced on every session are left out and recorded in
@@ -406,6 +416,7 @@ def calendar_replay(manager, meta, cache, history, symbol, start, end, *, ticker
         buys, days, version, warmup_sessions = replay(
             manager, dict(meta, asof=expected[-1]), snapshot, symbol, len(expected),
             **({"candle_days": candle_days} if candle_days > 1 else {}),
+            **({"triggers": triggers} if triggers is not None else {}),
         )
     if days != set(expected):
         raise ValueError("The replay did not evaluate every selected session.")
@@ -456,9 +467,12 @@ def custom_prices(manager, strategy, symbols, interval, holds, fee):
 
 def custom_dataset(manager, history, meta, symbols, interval, holds, fee, bar_days):
     symbol = symbols[0] if len(symbols) == 1 else symbols
+    fired = {}
     bars, version, warmup = calendar_replay(manager, meta, None, history, symbol, *interval,
-                                            tickers=symbols, candle_days=bar_days)
+                                            tickers=symbols, candle_days=bar_days, triggers=fired)
     payload = {"bars": bars} if isinstance(symbol, str) else {"series": bars}
+    if fired:
+        payload["signal_triggers"] = fired
     return dict(**payload, run="custom", strategy=meta["strategy"], version=version,
                 symbol=symbol if isinstance(symbol, str) else f"{len(symbols)} symbols",
                 observed_days=len(bars if isinstance(symbol, str) else bars[symbols[0]]),
@@ -520,6 +534,7 @@ def dataset(
         )
     if interval is not None:
         skipped = {}
+        fired = {}
         bars, version, warmup_sessions = calendar_replay(
             manager,
             meta,
@@ -527,6 +542,7 @@ def dataset(
             history,
             symbol,
             *interval,
+            triggers=fired,
             tickers=snapshot.get("tickers", []),
             skipped=skipped,
             **({"candle_days": candle_days} if candle_days > 1 else {}),
@@ -548,6 +564,7 @@ def dataset(
             skipped_symbols=skipped,
             candle_days=candle_days,
             buy_signals=signals or [],
+            **({"signal_triggers": fired} if fired else {}),
         )
     bars = []
     for day, prices in sorted(history.items()):
@@ -568,7 +585,8 @@ def dataset(
     if not 4 <= len(bars) <= 3000:
         raise ValueError("Choose a symbol with 4–3000 daily bars in the selected run.")
     if sessions is not None:
-        signal_days, evaluated, version, warmup_sessions = replay(manager, meta, cache, symbol, sessions)
+        fired = {}
+        signal_days, evaluated, version, warmup_sessions = replay(manager, meta, cache, symbol, sessions, triggers=fired)
         bars = [
             dict(bar, signal=bar["day"] in signal_days)
             for bar in bars
@@ -588,6 +606,7 @@ def dataset(
             source="Historical Python replay",
             warmup_sessions=warmup_sessions,
             buy_signals=signals or [],
+            **({"signal_triggers": fired} if fired else {}),
         )
     from paper_trading.market import exchange
 
