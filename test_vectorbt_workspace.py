@@ -100,9 +100,8 @@ class WorkspaceFlow(unittest.TestCase):
                 VBT_SERVICE_TOKEN="fixture",
             ),
             patch("backtests.service", side_effect=service),
-            patch("dow_benchmark._download", return_value={d: 50000 + i * 125 for i, d in enumerate(days)}),
-            patch("dow_benchmark._refresh_at", 0.0),
-            patch("dow_benchmark._closes", {}),
+            patch("dow_benchmark._refresh_at", float("inf")),
+            patch("dow_benchmark._closes", {d: 50000 + i * 125 for i, d in enumerate(days)}),
             sync_playwright() as pw,
         ):
             browser = pw.chromium.launch(channel="chrome")

@@ -14,6 +14,7 @@ _FEED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DJIA"
 _lock = threading.Lock()
 _closes = {}
 _refresh_at = 0.0
+_worker = None
 
 
 def _download():
@@ -36,19 +37,38 @@ def _download():
     return closes
 
 
+def _refresh():
+    global _closes, _refresh_at, _worker
+    closes = None
+    try:
+        closes = _download()
+    except (OSError, HTTPException, ValueError, KeyError, TypeError, csv.Error):
+        pass
+    finally:
+        with _lock:
+            if closes is not None:
+                _closes = closes
+            _refresh_at = time.monotonic() + (3600 if closes is not None else 300)
+            _worker = None
+
+
+def refresh_if_due():
+    """Start at most one download. Rendering can use the previous snapshot immediately."""
+    global _worker
+    with _lock:
+        if _worker is None and time.monotonic() >= _refresh_at:
+            worker = threading.Thread(target=_refresh, name="dow-benchmark", daemon=True)
+            worker.start()
+            _worker = worker
+        return _worker
+
+
 def equity(days, capital):
-    """Align exact session closes and rebase once, at the start of the full backtest."""
-    global _closes, _refresh_at
+    """Align cached session closes and rebase once, at the start of the full backtest."""
     if not days:
         return []
+    refresh_if_due()
     with _lock:
-        if time.monotonic() >= _refresh_at:
-            try:
-                _closes = _download()
-            except (OSError, HTTPException, ValueError, KeyError, TypeError, csv.Error):
-                _refresh_at = time.monotonic() + 300
-            else:
-                _refresh_at = time.monotonic() + 3600
         closes = _closes
     if any(day not in closes for day in days):
         return []

@@ -58,6 +58,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:  # find finviz_agent.py next to this file even under `python -I`
     sys.path.insert(0, str(_HERE))
 import backtests
+import dow_benchmark
 import research_copilot as copilot
 import finviz_agent as fa  # noqa: E402  same folder; its rules validate presets added on the page
 import strategies as sm  # noqa: E402  Strategies tab (uploaded .py strategies + price data)
@@ -4350,6 +4351,8 @@ def main() -> int:
         threading.Thread(target=app.tradingview.loop, args=(stop,), daemon=True).start()
     from paper_trading.analytics import snapshot_loop
     threading.Thread(target=snapshot_loop, args=(app, stop, log), daemon=True).start()
+    if os.environ.get("VBT_SERVICE_URL") and os.environ.get("VBT_SERVICE_TOKEN"):
+        dow_benchmark.refresh_if_due()
     httpd.serve_forever()
     return 0
 
