@@ -482,6 +482,23 @@ def _day_candles(history: dict, symbols, n: int, sessions) -> dict:
     return out
 
 
+def fired_signals(mod, row):
+    """Which of the strategy's active buy conditions fired on a BUY row, in the strategy's own order.
+
+    A strategy that declares SIGNALS says which fired in one of two ways: a "Triggered" field holding
+    the names (a list, or text separated by ";" or ","), or one column per signal name holding "Yes"."""
+    names, active = getattr(mod, "SIGNALS", None), getattr(mod, "STATUS_ON", None)
+    if not isinstance(names, (list, tuple)) or not isinstance(active, (list, tuple)):
+        return []
+    listed = row.get("Triggered")
+    if isinstance(listed, str):
+        listed = [part.strip() for part in re.split(r"[;,]", listed)]
+    if isinstance(listed, (list, tuple)):
+        return [n for n in names if n in active and n in listed]
+    return [n for n in names if n in active
+            and (row.get(n) is True or str(row.get(n, "")).strip().lower() in {"yes", "y", "true", "1"})]
+
+
 def replay_daily(a) -> int:
     """Evaluate a generic strategy on a fixed symbol list, revealing daily history incrementally."""
     path = Path(a.strategy)
@@ -507,6 +524,7 @@ def replay_daily(a) -> int:
         dates = [d for d in sorted(history) if d <= a.asof and keys.issubset(history[d])]
         dates = set(dates[-a.sessions :])
     buys = {symbol: [] for symbol in symbols}
+    triggers = {symbol: {} for symbol in symbols}  # buy day -> the named signals that fired
     evaluated = set()
     warmup_sessions = {}
     past = {}
@@ -550,11 +568,16 @@ def replay_daily(a) -> int:
             if not has_status or status in {"BUY", "BUY SIGNAL", "SIGNAL"}:
                 if not buys[symbol] or buys[symbol][-1] != day:
                     buys[symbol].append(day)
+                    fired = fired_signals(mod, row)
+                    if fired:
+                        triggers[symbol][day] = fired
         evaluated.update(set(symbols) - warming)
         for symbol in warming:
             warmup_sessions[symbol] = warmup_sessions.get(symbol, 0) + candle_days
     signals = buys if len(symbols) > 1 else buys[symbols[0]]
-    Path(a.output).write_text(json.dumps({"buys": signals, "days": sorted(dates), "warmup_sessions": warmup_sessions}))
+    Path(a.output).write_text(json.dumps({
+        "buys": signals, "days": sorted(dates), "warmup_sessions": warmup_sessions,
+        "triggers": triggers if len(symbols) > 1 else triggers[symbols[0]]}))
     return 0
 
 

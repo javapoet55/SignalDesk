@@ -44,6 +44,13 @@ class Replay(BacktestRequest):
     skipped_symbols: dict[str, Annotated[str, Field(max_length=10)]] = Field(default_factory=dict, max_length=5000)
     candle_days: int = Field(default=1, ge=1, le=5)
     buy_signals: list[Annotated[str, Field(max_length=24)]] = Field(default_factory=list, max_length=12)
+    # Which named buy signals fired on each buy day: {symbol: {day: [names]}}. Shown beside each trade.
+    signal_triggers: dict[
+        Annotated[str, Field(pattern=r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")],
+        Annotated[dict[Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")],
+                       Annotated[list[Annotated[str, Field(max_length=24)]], Field(max_length=12)]],
+                  Field(max_length=3000)],
+    ] = Field(default_factory=dict, max_length=5000)
 
 
 class Research(Replay):

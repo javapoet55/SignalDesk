@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import backtests
 import dow_benchmark
 import strategies as sm
-from backtest_dashboard import CAPITAL, entry_label, fmt, result_html, target_rule, warmup_note
+from backtest_dashboard import CAPITAL, bar_label, entry_label, fmt, result_html, target_rule, trade_extras, warmup_note
 from backtest_dashboard import e as esc
 from strategy_design import icon
 
@@ -173,10 +173,6 @@ def submit_all(st, fields, buys):
     return keys
 
 
-def bar_label(days):
-    return "Daily" if int(days or 1) == 1 else f"{int(days)}-day"
-
-
 def report_data(job, hold):
     return result_html(job, "", hold, metrics_only=True) if job else {}
 
@@ -270,7 +266,8 @@ TRADE_GROUPS = {"all": "Total trades", "wins": "Winning trades", "losses": "Losi
 
 
 def trade_headers(info):
-    return TRADE_HEADERS + ([f"Target outcome ({info['profit_target_pct']:g}%)"] if info.get("profit_target_pct") else [])
+    return (TRADE_HEADERS + ([f"Target outcome ({info['profit_target_pct']:g}%)"] if info.get("profit_target_pct") else [])
+            + trade_extras(info))
 
 
 def trade_text(info, m, group):
