@@ -21,3 +21,12 @@ class TestRunHistoryDelete(unittest.TestCase):
   self.assertIn('Delete run history',_REAL_PROTECTED_CHANGE_LABEL('/strategies/results/delete',('id='+self.rid).encode(),'application/x-www-form-urlencoded'))
   r,_=self.s.request('POST','/strategies/results/delete',auth=None,form={'id':self.rid});self.assertEqual(r.status,303);self.assertTrue(self.folder.exists())
   r,_=self.s.request('POST','/strategies/results/delete',form={'id':self.rid},headers={'Origin':'https://evil.example'});self.assertEqual(r.status,403);self.assertTrue(self.folder.exists())
+
+ def test_bulk_validates_all_runs_before_removing_any(self):
+  running = self.st.results_dir / "2026-11-01_090000_example"
+  running.mkdir()
+  (running / "meta.json").write_text(json.dumps({"status": "running"}))
+  for blocked in (running.name, "../outside", "2026-11-01_080001_missing"):
+   with self.assertRaises(ValueError):
+    self.st.delete_results([self.rid, blocked])
+   self.assertTrue(self.folder.exists())

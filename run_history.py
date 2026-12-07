@@ -338,6 +338,7 @@ def panel(app, params):
         + ">"
         + f"<label>From<input type='date' name='start' value='{escape(start)}'></label><label>Through<input type='date' name='end' value='{escape(end)}'></label></div>"
     )
+    selectable = " ".join(r["id"] for r in matched if r.get("status") != "running")
     body = []
     for record in rows:
         rid = record["id"]
@@ -364,7 +365,10 @@ def panel(app, params):
         body.append(
             f"<tr data-select='{rowlink}'"
             + (" class='rh-selected'" if chosen == record else "")
-            + f"><td><a data-history-link href='{rowlink}'>{escape(server._fmt_short(record.get('started_utc'), zone))}</a></td>"
+            + f"><td class='rh-check'><input type='checkbox' data-run-id='{rid}' aria-label='Select run {rid}'"
+            + (" disabled title='Running results cannot be deleted'" if code == "running" else "")
+            + "></td>"
+            + f"<td><a data-history-link href='{rowlink}'>{escape(server._fmt_short(record.get('started_utc'), zone))}</a></td>"
             + f"<td>{escape(server._pretty_name(record.get('strategy', '')))}</td><td>{len(candidates) if candidates is not None else '—'}</td>"
             + f"<td>{duration(seconds(record))}</td><td><span class='rh-status {escape(code)}'>{escape(STATUS.get(code, 'Unknown'))}</span></td>"
             + f"<td>{str(signals) + ' Buy' if count or code == 'ok' else '—'}</td><td><div class='rh-actions'>{exports}<details><summary aria-label='More run actions'>•••</summary><div>{more}</div></details></div></td></tr>"
@@ -389,6 +393,7 @@ def panel(app, params):
         "<a href='/strategies?tab=settings#notifications' aria-label='Portal notifications'>"
         + icon("bell")
         + "</a></div><p>View past strategy runs, results, and performance. Select a run to see detailed signals and analytics.</p>"
+        + server._flash_html(app, "run-history")
         + cards(all_runs, app.clock())
         + "<form class='rh-filters' id='rh-filters'>"
         + filters
@@ -402,7 +407,10 @@ def panel(app, params):
             [("newest", "Newest first"), ("oldest", "Oldest first")],
             fields.get("sort", "newest"),
         )
+        + f"<form class='rh-bulk' data-eligible='{selectable}' method='post' action='/strategies/results/delete'>"
+        + "<input type='hidden' name='origin' value='history'><button type='submit' disabled>Delete selected</button></form>"
         + "<button type='button' data-refresh>↻ Refresh</button></header><div class='rh-scroll'><table><thead><tr>"
+        + "<th class='rh-check'><input type='checkbox' data-select-all aria-label='Select all matching finished runs' title='Select all matching finished runs across pages'></th>"
         + "".join(
             f"<th>{h}</th>"
             for h in (
@@ -418,7 +426,7 @@ def panel(app, params):
         + "</tr></thead><tbody>"
         + (
             "".join(body)
-            or "<tr><td colspan='7'>No runs match these filters.</td></tr>"
+            or "<tr><td colspan='8'>No runs match these filters.</td></tr>"
         )
         + "</tbody></table></div>"
         + f"<footer><span>Showing {offset + 1 if total else 0}–{offset + len(rows)} of {total} runs</span><nav aria-label='Results pages'>"
@@ -432,6 +440,7 @@ def panel(app, params):
 
 SCRIPT = r"""
 let historyRequest, historySearchTimer;
+const checkedHistoryRuns = new Set();
 async function loadRunHistory(host, force=false) {
   const query = location.search;
   if (!force && host.dataset.query === query && host.firstChild) return;
@@ -451,6 +460,42 @@ async function loadRunHistory(host, force=false) {
     const cursor = typing && document.activeElement.selectionStart;
     host.replaceChildren(root);
     const filters = root.querySelector('#rh-filters');
+    const bulk = root.querySelector('.rh-bulk'), remove = bulk.querySelector('button');
+    const eligible = new Set(bulk.dataset.eligible.split(' ').filter(Boolean));
+    const selectAll = root.querySelector('[data-select-all]');
+    const boxes = root.querySelectorAll('[data-run-id]');
+    for (const id of checkedHistoryRuns) if (!eligible.has(id)) checkedHistoryRuns.delete(id);
+    function syncSelection() {
+      for (const box of boxes) box.checked = checkedHistoryRuns.has(box.dataset.runId);
+      const count = checkedHistoryRuns.size;
+      selectAll.disabled = !eligible.size;
+      selectAll.checked = count > 0 && count === eligible.size;
+      selectAll.indeterminate = count > 0 && count < eligible.size;
+      remove.disabled = !count;
+      remove.textContent = count ? 'Delete selected (' + count + ')' : 'Delete selected';
+    }
+    selectAll.onchange = () => {
+      checkedHistoryRuns.clear();
+      if (selectAll.checked) for (const id of eligible) checkedHistoryRuns.add(id);
+      syncSelection();
+    };
+    for (const box of boxes) box.onchange = () => {
+      if (box.checked) checkedHistoryRuns.add(box.dataset.runId);
+      else checkedHistoryRuns.delete(box.dataset.runId);
+      syncSelection();
+    };
+    bulk.onsubmit = event => {
+      if (!checkedHistoryRuns.size || !confirm('Permanently delete ' + checkedHistoryRuns.size + ' selected run result(s), including their files and logs?')) {
+        event.preventDefault(); return;
+      }
+      bulk.querySelectorAll('[name=id]').forEach(input => input.remove());
+      for (const id of checkedHistoryRuns) {
+        const input = document.createElement('input');
+        input.type = 'hidden'; input.name = 'id'; input.value = id;
+        bulk.append(input);
+      }
+    };
+    syncSelection();
     if (typing) { filters.q.focus({preventScroll:true}); filters.q.setSelectionRange(cursor,cursor); }
     root.querySelectorAll('[data-theme-choice]').forEach(b => b.setAttribute('aria-pressed',b.dataset.themeChoice === document.documentElement.dataset.theme));
     function navigate(url, replace=false) {
@@ -492,7 +537,7 @@ async function loadRunHistory(host, force=false) {
       const link = target.closest('a[data-history-link]');
       if (link) {event.preventDefault(); navigate(link.href);return;}
       const row = target.closest('tr[data-select]');
-      if (row && !target.closest('a,summary,details,button,form')) navigate(row.dataset.select);
+      if (row && !target.closest('a,summary,details,button,form,.rh-check')) navigate(row.dataset.select);
     };
     const performance = root.querySelector('[data-performance]');
     if (performance) {
@@ -545,6 +590,8 @@ body:has(.studio-page[data-view=history]) :is(.sd-hero,main>p.muted){display:non
 .rh-results header label{display:flex;align-items:center;gap:6px}
 #rh-root [name=sort]{width:auto;height:31px;font-size:13px}
 #rh-root [data-refresh]{color:var(--ss-green);border-color:var(--ss-green)}
+.rh-bulk{margin:0}.rh-bulk button:not(:disabled){color:var(--down,#dc7379)}
+#rh-root .rh-check input{width:16px;height:16px;margin:0;accent-color:var(--ss-green);vertical-align:middle}
 .rh-scroll{overflow-x:auto;min-height:92px}
 #rh-root .rh-results :is(th,td){padding:6px;font-size:13px}
 #rh-root .rh-results :is(th,td):first-child{padding-left:16px}#rh-root .rh-results :is(th,td):last-child{padding-right:12px}

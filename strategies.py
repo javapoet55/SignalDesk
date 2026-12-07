@@ -1144,17 +1144,28 @@ class StrategyManager:
                mcap_rule=bool(strat["kind"] == "v5" and self.mcap_path().is_file()))
 
     def delete_result(self, rid: str) -> str:
-        if not RESULT_RE.fullmatch(rid or ""):
-            raise ValueError("Invalid run ID.")
-        with self._queue_lock:
-            folder = self.results_dir / rid
-            if folder.is_symlink() or not folder.is_dir() or folder.resolve().parent != self.results_dir.resolve():
-                raise ValueError("That run no longer exists. Reload the page.")
-            meta = read_meta(folder)
-            if meta.get("status") == "running" or (self.current and self.current.get("result_id") == rid):
-                raise ValueError("Stop this run before deleting its history.")
-            shutil.rmtree(folder)
+        self.delete_results([rid])
         return "Run history deleted, including its result files and log."
+
+    def delete_results(self, ids: List[str]) -> str:
+        ids = list(dict.fromkeys(ids))
+        if not ids or any(not RESULT_RE.fullmatch(rid) for rid in ids):
+            raise ValueError("Choose valid run results to delete.")
+        with self._queue_lock:
+            folders = []
+            for rid in ids:
+                folder = self.results_dir / rid
+                if folder.is_symlink() or not folder.is_dir() or folder.resolve().parent != self.results_dir.resolve():
+                    raise ValueError("A selected run no longer exists. Reload the page.")
+                if read_meta(folder).get("status") == "running" or (self.current and self.current.get("result_id") == rid):
+                    raise ValueError("Stop the running strategy before deleting its history.")
+                folders.append(folder)
+            for index, folder in enumerate(folders):
+                try:
+                    shutil.rmtree(folder)
+                except OSError as err:
+                    raise ValueError(f"Deleted {index} of {len(folders)} run results. Could not finish deleting {folder.name}.") from err
+        return f"Deleted {len(folders)} run result{'s' if len(folders) != 1 else ''}, including result files and logs."
 
     def results(self, limit: Optional[int] = 100) -> List[dict]:
         out = []

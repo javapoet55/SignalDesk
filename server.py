@@ -2386,6 +2386,8 @@ def protected_change_label(path: str, raw: bytes, content_type: str) -> Optional
         label = labels.get(path)
     if label:
         detail = []
+        if path == "/strategies/results/delete" and len(form.get("id", [])) > 1:
+            detail.append(f"{len(set(form['id']))} selected run results")
         if path in ("/strategies/autoset", "/strategies/auto"):
             detail.append("Automatic runs: " + ("enabled" if form.get("auto", [""])[0] == "on" else "disabled"))
         names = {"name": "Name", "s": "Strategies", "id": "Trade" if path == "/journal/delete" else "Run" if path == "/strategies/results/delete" else "Schedule", "when": "Timing", "date": "Date",
@@ -3018,7 +3020,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._text(400, "Bad request.")
         limit = (160000 if path in ("/notebook/save", "/vectorbt/run") else 12_000_000 if path in upload_routes
-                 else (65536 if path == "/notes/save" else 16384))
+                 else (65536 if path in ("/notes/save", "/strategies/results/delete") else 16384))
         if length < 0 or length > limit:
             self.close_connection = True
             return self._text(413, "Request too large.")
@@ -3368,6 +3370,13 @@ class Handler(BaseHTTPRequestHandler):
                     message = "Schedule cancelled." if j["status"] == "cancelled" else "Removed."
                     anchor = "#activity"
                 elif path == "/strategies/results/delete":
+                    if form.get("origin") == "history":
+                        try:
+                            message = st.delete_results(multi.get("id", []))
+                            self.app.set_flash("ok", message, "run-history")
+                        except (ValueError, OSError) as err:
+                            self.app.set_flash("error", str(err), "run-history")
+                        return self._redirect("/strategies?tab=history")
                     message, anchor = st.delete_result(form.get("id", "")), "#activity"
                 elif path == "/strategies/cancel":
                     message, anchor = st.cancel(form.get("id", "")), "#activity"
