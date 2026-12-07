@@ -366,6 +366,7 @@ class Browser(unittest.TestCase):
 
         with (patch.dict(os.environ, VBT_SERVICE_URL="http://vbt.invalid", VBT_SERVICE_TOKEN="fixture"),
               patch("backtests.service", side_effect=service), patch("dow_benchmark.equity", return_value=[]),
+              patch("vectorbt_workspace.eligible", return_value=[{"id": "2026-10-31_160000_daily", "strategy": "daily"}]),
               patch("vectorbt_workspace.submit_all", return_value=pair) as submit,
               patch("vectorbt_workspace.POLL_SECONDS", 1), sync_playwright() as pw):
             browser = pw.chromium.launch(channel="chrome")
@@ -410,9 +411,6 @@ class Browser(unittest.TestCase):
             self.assertFalse(page.locator("[name=compare_bars]").evaluate("field => field.checkValidity()"))
             page.locator("[name=compare_bars]").fill("")
             self.assertFalse(page.locator("[name=start]").evaluate("field => field.required"))
-            # The fixture has no saved strategy runs, which disables the button; the server is patched, so enable it.
-            page.evaluate("document.querySelector('.vb-run').disabled=false;"
-                          "document.querySelector('[name=rid]').innerHTML='<option value=r selected>r</option>'")
             del lookups[:]
             button.click()
             page.wait_for_url("**/vectorbt/compare?jobs=*")

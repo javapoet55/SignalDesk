@@ -2897,6 +2897,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._html(200, run_history.performance(rid))
             if path == "/strategies/settings/panel":
                 return self._html(200, strategy_settings.render(self.app))
+            if path == "/vectorbt/wave.png":
+                asset = Path(__file__).parent / "assets" / "vectorbt" / "wave.png"
+                return self._send(200, asset.read_bytes(), "image/png", {"Cache-Control": "private, max-age=86400"})
             if path == "/vectorbt":
                 query = {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()}
                 return vb_workspace.page(self, query)

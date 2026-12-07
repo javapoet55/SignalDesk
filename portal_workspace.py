@@ -47,12 +47,17 @@ def shell(tabs, active, controls):
         icon = design.icon("backtests") if key == "vectorbt" else f"<svg viewBox='0 0 24 24' aria-hidden='true'><path d='{ICONS[key]}'/></svg>"
         links.append(f"<a href='{url}'" + (" aria-current='page'" if selected else "")
                      + f">{icon}{escape(label)}</a>")
+    heading = escape(title)
+    if active == "vectorbt":
+        heading = ("<svg role='img' aria-label='VectorBT PRO' viewBox='0 0 133 26' width='133' height='26'>"
+                   "<text x='0' y='20' fill='currentColor' font-family='system-ui,sans-serif' font-size='20' "
+                   "font-weight='700'>VectorBT<tspan fill='var(--signal)'> PRO</tspan></text></svg>")
     styles = CSS + (design.CSS if active == "strategies" else "")
     return ("<style>" + styles + "</style><aside class='studio-rail' id='studio-rail'>"
             "<a href='/' class='studio-brand'><i aria-hidden='true'><span></span><span></span><span></span></i>Finviz Agent</a>"
             "<nav aria-label='Portal modules'>" + "".join(links) + "</nav></aside>"
             "<header class='studio-bar'><button type='button' class='studio-menu' aria-controls='studio-rail' "
-            "aria-expanded='false'>☰ Menu</button><strong>" + escape(title) + "</strong>" + controls
+            "aria-expanded='false'>☰ Menu</button><strong>" + heading + "</strong>" + controls
             + "</header><script>document.querySelector('.studio-menu').onclick=function(){"
             "const open=document.body.classList.toggle('studio-open');this.setAttribute('aria-expanded',open);"
             "};document.addEventListener('DOMContentLoaded',function(){const links=document.querySelectorAll('.module-sections a');"

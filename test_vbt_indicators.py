@@ -416,7 +416,7 @@ class Routes(unittest.TestCase):
             self.assertIn(f"<option value='{RID}' selected>", page)
             self.assertIn("const VB_PENDING=false,VB_POLL_MS=3000,VB_POLL_LIMIT=40;", page)
             _, body = self.server.request("GET", "/vectorbt")
-            self.assertIn("href='/vectorbt/indicators'>Indicators</a>", body.decode())
+            self.assertRegex(body.decode(), r"href='/vectorbt/indicators'><svg[^<]*.*?</svg> Indicators</a>")
         response, _ = self.server.request("GET", "/vectorbt/indicators?job=not-a-job")
         self.assertEqual(response.status, 400)
 
