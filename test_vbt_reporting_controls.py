@@ -1,6 +1,8 @@
 import io
+import os
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import dow_benchmark
 from vectorbt_workspace import history_table, history_timestamp, report_data, time_taken, trade_text
@@ -22,6 +24,50 @@ class BacktestHistoryTime(unittest.TestCase):
 
 
 class BacktestHistoryPerformance(unittest.TestCase):
+    def test_completed_rows_open_their_own_saved_bar_report(self):
+        from test_server import LiveServer
+
+        jobs, reports = [], {}
+        for i, bars in enumerate((None, 2, 3, 4, 4), 1):
+            # The last two rows even share the same bar size and strategy.
+            key = f"abc00000-0000-0000-0000-{i:012d}"
+            jobs.append(dict(id=key, strategy="scanner", symbol="SOXS", holds=[7], candle_days=bars,
+                             compare_bars=[1, 2, 3, 4], status="Completed"))
+            info = dict(strategy="scanner", symbol="SOXS", run="sample", holds=[7], fee_bps=0)
+            if bars:
+                info["candle_days"] = bars
+            result = dict(engine="test", parameters=[], days=["2026-05-01", "2026-05-04"],
+                          full_period=dict(equity=[100000, 100000 + i * 1000], hold=7, trades=1))
+            reports["/jobs/" + key] = dict(inputs=info, result=result, error=None)
+        for status in ("Failed", "Queued or running"):
+            jobs.append(dict(jobs[0], status=status))
+
+        server = LiveServer()
+        self.addCleanup(server.close)
+        table = history_table(jobs)
+        with patch.dict(os.environ, VBT_SERVICE_URL="http://test.invalid", VBT_SERVICE_TOKEN="fixture"), \
+             patch("backtests.service", side_effect=lambda path: jobs if path == "/jobs" else reports[path]):
+            for path in ("/strategies/backtests", "/vectorbt?rid=custom"):
+                response, body = server.request("GET", path)
+                self.assertEqual(response.status, 200)
+                self.assertIn(table, body.decode())
+            tree = ElementTree.fromstring(table)
+            self.assertEqual(tree.findall(".//th")[-1].text, "View results")
+            for i, (job, row) in enumerate(zip(jobs, tree.findall(".//tbody/tr"), strict=True), 1):
+                cell = row.findall("td")[-1]
+                link = cell.find("a")
+                if job["status"] != "Completed":
+                    self.assertIsNone(link)
+                    continue
+                self.assertEqual(link.text, "View results")
+                self.assertEqual(link.attrib["href"], "/strategies/backtests/" + job["id"])
+                response, body = server.request("GET", link.attrib["href"])
+                self.assertEqual(response.status, 200)
+                bar = f"{job['candle_days']}-day" if job["candle_days"] else "Daily"
+                self.assertIn(f"<dt>Price bars</dt><dd>{bar}</dd>", body.decode())
+                self.assertIn(f"<small>Total return</small><b>{i}.00%</b>", body.decode())
+                self.assertIn("Trades overview", body.decode())
+
     def test_replay_scores_only_known_target_outcomes(self):
         result = {"full_period": {"equity": [100000, 97000], "fills": [
             {"pnl": 100, "target_hit": True}, {"pnl": 50, "target_hit": False},

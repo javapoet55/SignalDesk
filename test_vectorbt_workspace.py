@@ -118,14 +118,21 @@ class WorkspaceFlow(unittest.TestCase):
             page.locator("form.login-form button[type=submit]").click()
             page.locator(".studio-rail").get_by_text("VectorBT PRO").click()
             page.locator("#saved-backtests summary").click()
-            columns = ["Strategy", "Symbols", "Win Rate %", "Total Return %", "Status", "Created"]
-            row = ["daily", "ABC", "100.00%", "4.69%", "Completed", "26-NOV-2026 @ 16:52:11 PST"]
+            columns = ["Strategy", "Symbols", "Maximum hold (trading days)", "Price bars", "Compare bars",
+                       "Profit target (%)", "Stop loss (%)", "Date range", "Win Rate %", "Total Return %",
+                       "Status", "Created", "View results"]
+            row = ["daily", "ABC", "—", "—", "—", "—", "—", "—", "100.00%", "4.69%", "Completed",
+                   "26-NOV-2026 @ 16:52:11 PST", "View results"]
             self.assertEqual(page.locator("#saved-backtests th").all_inner_texts(), columns)
             self.assertEqual(page.locator("#saved-backtests tbody td").all_inner_texts(), row)
             page.get_by_role("link", name="Backtest history", exact=True).click()
             page.get_by_role("heading", name="Backtest history", exact=True).wait_for()
             self.assertEqual(page.locator(".card.wrap th").all_inner_texts(), columns)
             self.assertEqual(page.locator(".card.wrap tbody td").all_inner_texts(), row)
+            page.get_by_role("link", name="View results for daily, ABC, Daily bars").click()
+            page.wait_for_url(f"**/strategies/backtests/{key}")
+            self.assertIn("Daily · VectorBT PRO", page.locator(".meta").inner_text())
+            page.go_back()
             self.assertEqual(page.locator(".studio-tabs").count(), 0)
             self.assertEqual(page.locator(".studio-rail nav [aria-current=page]").inner_text(), "VectorBT PRO")
             page.get_by_role("link", name="daily", exact=True).click()

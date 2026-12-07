@@ -389,16 +389,22 @@ def history_table(jobs):
                   compared or "—", percent(job.get("profit_target_pct")), percent(job.get("stop_loss_pct")), date_label)
         return "".join(f"<td>{esc(value)}</td>" for value in values)
 
+    def report_link(job):
+        if job["status"] != "Completed":
+            return "—"
+        label = f"View results for {job['strategy']}, {job['symbol']}, {bar_label(job.get('candle_days'))} bars"
+        return f"<a href='/strategies/backtests/{esc(job['id'])}' aria-label='{esc(label)}'>View results</a>"
+
     rows = "".join(
         f"<tr><td><a href='{view_url(j['id'])}'>{esc(j['strategy'])}</a></td><td>{esc(j['symbol'])}</td>"
         f"{settings(j)}<td>{fmt(j.get('win_rate_pct'), 'pct')}</td><td>{fmt(j.get('total_return_pct'), 'pct')}</td>"
-        f"<td>{esc(j['status'])}</td><td>{esc(history_timestamp(j.get('created')))}</td></tr>"
+        f"<td>{esc(j['status'])}</td><td>{esc(history_timestamp(j.get('created')))}</td><td>{report_link(j)}</td></tr>"
         for j in jobs
     )
     return ('<div style="overflow-x:auto"><table><thead><tr><th>Strategy</th><th>Symbols</th>'
             "<th>Maximum hold (trading days)</th><th>Price bars</th><th>Compare bars</th>"
             "<th>Profit target (%)</th><th>Stop loss (%)</th><th>Date range</th><th>Win Rate %</th><th>Total Return %</th>"
-            f"<th>Status</th><th>Created</th></tr></thead><tbody>{rows}</tbody></table></div>")
+            f"<th>Status</th><th>Created</th><th>View results</th></tr></thead><tbody>{rows}</tbody></table></div>")
 
 
 def links(key, m, choice):
