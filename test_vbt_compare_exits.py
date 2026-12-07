@@ -378,6 +378,9 @@ class Browser(unittest.TestCase):
             page.locator("[name=password]").fill("pw-123")
             page.locator("form.login-form button[type=submit]").click()
             page.goto(base + "/vectorbt?job=" + KEY)
+            # The fixture has no saved strategy runs, which disables the button; the server is patched, so enable it.
+            page.evaluate("document.querySelector('.vb-run').disabled=false;"
+                          "document.querySelector('[name=rid]').innerHTML='<option value=r selected>r</option>'")
             button, help_text = page.locator(".vb-run"), page.locator("#vb-compare-help")
             self.assertIn("Run Backtest", button.inner_text())
             self.assertTrue(help_text.is_hidden())
@@ -410,9 +413,6 @@ class Browser(unittest.TestCase):
             self.assertFalse(page.locator("[name=compare_bars]").evaluate("field => field.checkValidity()"))
             page.locator("[name=compare_bars]").fill("")
             self.assertFalse(page.locator("[name=start]").evaluate("field => field.required"))
-            # The fixture has no saved strategy runs, which disables the button; the server is patched, so enable it.
-            page.evaluate("document.querySelector('.vb-run').disabled=false;"
-                          "document.querySelector('[name=rid]').innerHTML='<option value=r selected>r</option>'")
             del lookups[:]
             button.click()
             page.wait_for_url("**/vectorbt/compare?jobs=*")

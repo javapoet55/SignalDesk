@@ -713,10 +713,13 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_ch
         for v in ([] if custom else ["ALL", *symbols])
     )
     return (
-        f"<form class='vb-card vb-controls' action='/vectorbt/run' method='post'><div><label>Strategy<select name='rid' required "
-        f"onchange=\"location.href='/vectorbt?rid='+encodeURIComponent(this.value)\">{opts}</select></label>{rule_picker}</div>"
-        + signals_box +
-        "<details class='vb-picker'><summary>Symbols<span id='vb-chips'></span></summary><div>"
+        f"<form class='vb-controls vb-setup' action='/vectorbt/run' method='post'>"
+        f"<section class='vb-glass vb-strategy' aria-labelledby='vb-strategy-title'><h2 id='vb-strategy-title'>{icon('target')} Strategy</h2>"
+        "<label><span class='vb-visually-hidden'>Strategy</span><select name='rid' required "
+        f"onchange=\"location.href='/vectorbt?rid='+encodeURIComponent(this.value)\">{opts}</select></label>{rule_picker}"
+        + signals_box + "</section><section class='vb-glass vb-configuration' aria-labelledby='vb-config-title'>"
+        f"<h2 id='vb-config-title'>{icon('sliders')} Backtest Configuration</h2><div class='vb-config-fields'>"
+        f"<details class='vb-picker'><summary><b class='vb-field-title'>{icon('database')} Symbols</b><span id='vb-chips'></span></summary><div>"
         f"<label>Symbols<input name='symbols' aria-label='Symbols' value='{esc(value)}' required placeholder='{('AAPL, MSFT' if custom else 'ALL or comma-separated tickers')}'></label>"
         f"<div class='vb-options'>{options}</div></div></details>"
         f"<label><span id='vb-hold-label'>{'Maximum hold (trading days)' if target else 'Hold (trading days)'}</span>"
@@ -735,7 +738,7 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_ch
         f"<label>Stop loss (%)<input name='stop_loss_pct' inputmode='decimal' pattern='{PERCENT_LIST}' value='{esc(stop)}' placeholder='Optional' "
         "title='Used with a profit target. Sell when the price falls this far below entry. If one day touches both the stop and the target, the stop counts first. "
         "To compare several stops, separate them with commas, such as 3, 5, 10.'></label>"
-        "<details class='vb-dates'><summary>Date Range<span>"
+        f"<details class='vb-dates'><summary><b class='vb-field-title'>{icon('calendar')} Date Range</b><span>"
         + (esc(start) + " – " + esc(end) if start and end else ("Choose dates" if custom else "Saved signal dates"))
         + " ▾</span></summary>"
         f"<div><label>Historical start<input name='start' type='date'{date_limit} value='"
@@ -748,10 +751,14 @@ def controls(runs, rid, info, symbols, enabled, fields, strategies=(), signal_ch
         + (f"This run has data through {esc(cutoff)}. " if cutoff else "")
         + ("Custom symbols require a historical date range." if custom else "Leave both blank to track forward outcomes from saved signals; recent signals may still be pending.") + "</small>"
         "</div></details>"
-        "<button class='vb-run' type='submit'"
+        "</div><div class='vb-form-actions'><button class='vb-run' type='submit'"
         + ("" if (strategies if custom else runs) and enabled else " disabled")
-        + ">▶　Run Backtest</button><small id='vb-bar-help' hidden aria-live='polite'></small>"
-        "<small id='vb-compare-help' hidden aria-live='polite'></small></form>"
+        + ">▶　Run Backtest</button>"
+        f"<button type='button' id='vb-save-preset'>{icon('bookmark')} Save as Preset</button>"
+        "<button type='button' id='vb-load-preset' hidden>Load preset</button>"
+        f"<a class='vb-reset' href='/vectorbt?{urlencode({'rid': rid})}'>{icon('reset')} Reset</a></div>"
+        "<small role='status' id='vb-preset-status'></small><small id='vb-bar-help' hidden aria-live='polite'></small>"
+        "<small id='vb-compare-help' hidden aria-live='polite'></small></section></form>"
     )
 
 
@@ -850,16 +857,16 @@ def page(host, query, fields=None, error=""):
         + f"<style>{server._CSS}{server._JOURNAL_DESIGN_CSS}</style></head><body class='journal-app vb-app'><main>"
         + server.render_tabs("vectorbt")
         + f"<style>{CSS}</style>"
-        f"<div class='vb-content'><header class='vb-heading'>{icon('backtests')}<div><h1>VectorBT PRO Backtesting</h1>"
+        f"<div class='vb-content'><section class='vb-dashboard'><header class='vb-heading'>{icon('backtests')}<div><h1>VectorBT PRO Backtesting</h1>"
         "<p>Run and analyze historical backtests for your trading strategies using VectorBT PRO.</p></div>"
-        "<div class='vb-heading-tools'><a class='vb-history-link' href='/vectorbt/indicators'>Indicators</a>"
-        "<a class='vb-history-link' href='/strategies/backtests'>Backtest history</a>"
+        f"<div class='vb-heading-tools'><a class='vb-history-link' href='/vectorbt/indicators'>{icon('history')} Indicators</a>"
+        f"<a class='vb-history-link' href='/strategies/backtests'>{icon('scheduled')} Backtest history</a>"
         f"<p class='vb-capital'>Initial capital <strong>{fmt(CAPITAL, 'usd')[:-3]}</strong></p></div></header>"
         + (f"<p role='alert' class='warn'>{esc(error)}</p>" if error else "")
         + (coverage_options(error, fields) if fields and isinstance(error, backtests.ReplayCoverageError) else "")
         + (f"<p class='vb-back'><a href='{compare_url(siblings)}'>← Back to the comparison of {len(siblings)} backtests</a></p>"
            if key in siblings else "")
-        + form
+        + form + "</section>"
         + report(job, key, m, query.get("window", "All"))
         + "<details class='vb-card vb-history' id='saved-backtests'><summary>Saved backtest history</summary>"
         + (
@@ -1084,6 +1091,7 @@ if(signalWrap){
     write(); signalInput.hidden=true;
   };
   form.elements.custom_strategy?.addEventListener('change',()=>drawSignals(true));
+  form.addEventListener('vb-preset',()=>drawSignals(false));
   drawSignals(false);
 }
 // Several targets or stops make one backtest per pairing. Say how many before the click.
@@ -1142,6 +1150,36 @@ boxes.forEach(box=>box.onchange=()=>{
   if(box.checked) values=box.value==='ALL'?['ALL']:[...values,box.value];
   input.value=values.join(',');refreshSymbols();
 });
+const presetKey='vectorbt.preset.'+form.elements.rid.value;
+const presetStatus=document.querySelector('#vb-preset-status'), loadPreset=document.querySelector('#vb-load-preset');
+const presetFields=['custom_strategy','symbols','holds','candle_days','compare_bars','profit_target_pct','stop_loss_pct','start','end','buy_signals'];
+try { loadPreset.hidden=!localStorage.getItem(presetKey); } catch {}
+document.querySelector('#vb-save-preset').onclick=()=>{
+  const values={};
+  for(const name of presetFields){
+    const field=form.elements.namedItem(name);
+    if(field && !field.disabled) values[name]=field.value;
+  }
+  try {
+    localStorage.setItem(presetKey,JSON.stringify(values));
+    loadPreset.hidden=false;
+    presetStatus.textContent='Preset saved in this browser.';
+  } catch {presetStatus.textContent='Browser storage is unavailable.'}
+};
+loadPreset.onclick=()=>{
+  try {
+    const values=JSON.parse(localStorage.getItem(presetKey));
+    for(const name of presetFields){
+      const field=form.elements.namedItem(name);
+      if(field && typeof values[name]==='string') field.value=values[name];
+    }
+    holdEdited=true;
+    form.dispatchEvent(new Event('vb-preset'));
+    form.dispatchEvent(new Event('input',{bubbles:true}));
+    refreshSymbols();syncHold();syncCompare();updateRange();
+    presetStatus.textContent='Preset loaded.';
+  } catch {presetStatus.textContent='Could not load the saved preset.'}
+};
 for(const pop of [picker,dates]){
   pop.addEventListener('toggle',()=>{if(pop.open)(pop===picker?dates:picker).open=false});
   document.addEventListener('click',ev=>{if(!pop.contains(ev.target))pop.open=false});
@@ -1215,4 +1253,69 @@ CSS = """
 @media(max-width:850px){.vb-grid{grid-template-columns:minmax(0,1fr)}.vb-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.vb-controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.vb-heading{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px}.vb-heading-tools{grid-column:1/-1;margin:0;justify-content:space-between;flex-wrap:wrap;gap:10px}}
 @media(max-width:510px){.vb-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.vb-kpi{min-height:75px}.vb-kpi strong{font-size:21px}.vb-heading h1{font-size:23px}.vb-heading .sd-icon{width:28px}.vb-stats{display:block}.vb-stats dl:first-child{border:0;padding:0}.vb-controls{gap:9px}.vb-ranges{margin-left:0}}
+/* Backtest setup uses a dark surface in both portal themes. */
+.vb-dashboard {
+  --sd-ink:#eef8fa; --sd-muted:#b4cbd2; --sd-card:#0c252e; --edge:#30525c;
+  --bg:#04161f; --green:#54ecc1; --muted:#b4cbd2; --jsoft:#183a42;
+  color-scheme:dark; color:var(--sd-ink); container-type:inline-size;
+  padding:clamp(15px,2vw,30px); margin-bottom:18px; border-radius:16px;
+  background:#020f15 url('/vectorbt/wave.png') center top / 100% auto no-repeat;
+}
+.vb-dashboard .vb-heading {margin:0 0 24px;padding:12px 2px 6px;flex-wrap:wrap}
+.vb-dashboard .vb-heading>.sd-icon {width:52px;height:52px;flex:none;color:var(--green)}
+.vb-dashboard h1 {color:var(--sd-ink);font-size:clamp(24px,2.2vw,34px)}
+.vb-dashboard .vb-heading-tools {gap:10px;flex-wrap:wrap}
+.vb-dashboard .vb-history-link,.vb-form-actions :is(button,a) {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;
+  box-sizing:border-box;border:1px solid #286454;border-radius:10px;padding:8px 14px;
+  font:600 14px/1.2 system-ui;color:#effbf8;background:#04181d;text-decoration:none;cursor:pointer;
+}
+.vb-dashboard .sd-icon {width:19px;height:19px;flex:none;color:#76e8c9}
+.vb-dashboard .vb-capital {border-left:1px solid var(--edge);padding-left:15px;text-align:left}
+.vb-controls.vb-setup {grid-template-columns:minmax(165px,1fr) minmax(0,4fr);align-items:stretch;gap:14px;margin:0}
+.vb-glass {
+  min-width:0;padding:clamp(16px,1.7vw,26px);border:1px solid #264a54;border-radius:16px;
+  background:linear-gradient(145deg,rgba(14,48,57,.90),rgba(5,24,33,.94));
+  box-shadow:inset 0 1px 0 #a8fff510;
+}
+.vb-glass h2 {display:flex;align-items:center;gap:10px;margin:0 0 20px;color:#f0fafb;font:650 19px/1.3 system-ui;letter-spacing:-.4px}
+.vb-strategy>label,.vb-strategy>.vb-signals {margin-top:14px}
+.vb-config-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));align-items:end;gap:16px 12px}
+.vb-config-fields>*,.vb-strategy label {min-width:0}
+.vb-dashboard :is(label,summary) {color:var(--sd-ink)}
+.vb-dashboard .vb-controls :is(input:not([type=checkbox]),select),.vb-dashboard #vb-chips,.vb-dashboard .vb-dates summary span {
+  background:#04161fd9;border:1px solid #365964;border-radius:9px;height:42px;color:#e8f4f6;
+}
+.vb-dashboard input::placeholder {color:#9db5bd}
+.vb-dashboard .vb-form-actions {display:flex;justify-content:center;flex-wrap:wrap;gap:10px;border-top:1px solid #284a53;margin-top:20px;padding-top:16px}
+.vb-form-actions button.vb-run {min-width:min(195px,100%);border-color:#50e4b9;color:#02241c;background:linear-gradient(160deg,#67f1c4,#25cea9);box-shadow:0 2px 13px #38dfad26}
+.vb-form-actions :is(button,a):hover,.vb-dashboard .vb-history-link:hover {border-color:#66ecc4}
+.vb-dashboard :focus-visible {outline:2px solid #67eecb;outline-offset:2px}
+.vb-configuration>small:not([hidden]):not(:empty) {display:block;color:#c2d8dd;margin-top:10px}
+.vb-dashboard [hidden] {display:none!important}
+.vb-visually-hidden {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@container (max-width: 950px) {
+  .vb-dashboard .vb-heading-tools {margin-left:0}
+  .vb-config-fields {grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr))}
+}
+@container (max-width: 660px) {
+  .vb-controls.vb-setup {grid-template-columns:minmax(0,1fr)}
+  .vb-dashboard .vb-heading {display:grid;grid-template-columns:auto minmax(0,1fr)}
+  .vb-dashboard .vb-heading-tools {grid-column:1/-1;justify-content:flex-start}
+  .vb-dashboard .vb-heading>.sd-icon {width:36px;height:36px}
+  .vb-dashboard .vb-capital {padding:0;border:0}
+  .vb-dashboard .vb-dates>div,.vb-dashboard .vb-picker>div {position:static;box-sizing:border-box;width:100%}
+  .vb-config-fields:has(details[open])>details[open] {grid-column:1/-1}
+}
+
+.vb-field-title {display:flex;align-items:center;gap:6px;font-weight:inherit}
+.vb-field-title .sd-icon {width:15px;height:15px;color:#adccd1}
+body:has(.vb-dashboard) .studio-bar {background:#04141b;color:#effafb;border-color:#29464e;border-radius:10px;padding:8px 14px}
+body:has(.vb-dashboard) .studio-bar strong {--signal:#5ee8bd}
+body:has(.vb-dashboard) .studio-bar button {background:#0d2832;color:#e4f3f4;border-color:#30505a}
+body:has(.vb-dashboard) .studio-bar button[aria-pressed=true] {background:#174139;color:#86efc9}
+@container (min-width: 1100px) {
+  .vb-config-fields {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .vb-config-fields>.vb-dates {grid-column:span 2}
+}
 """

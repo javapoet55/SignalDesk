@@ -1,6 +1,10 @@
 """Presentation for the Strategies module."""
 
 PATHS = {
+    "target": "M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 8-8m-1-2v3h3",
+    "sliders": "M2 6h8m4 0h8M2 17h13m4 0h3M10 4h4v4h-4zM15 15h4v4h-4z",
+    "bookmark": "M5 3h14v18l-7-5-7 5z",
+    "reset": "M3 10a9 9 0 1 1 1 7M3 4v6h6",
     "failure": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM8 8l8 8m0-8-8 8",
     "database": "M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0Zm0 0v12c0 5 18 5 18 0V6M3 12c0 5 18 5 18 0",
     "bell": "M18 8a6 6 0 0 0-12 0c0 7-3 8-3 10h18c0-2-3-3-3-10ZM10 21c1 2 3 2 4 0",
