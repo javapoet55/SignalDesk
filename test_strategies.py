@@ -811,6 +811,8 @@ class FakeFinviz:
 
 import finviz_agent as fa  # noqa: E402
 import finviz_prices as fvp  # noqa: E402
+import candle_grid  # noqa: E402
+from paper_trading.market import chart_sessions  # noqa: E402
 
 
 class TestFinvizPrices(unittest.TestCase):
@@ -1306,18 +1308,26 @@ class TestCandleSpecs(unittest.TestCase):
 
     def test_day_candles(self):
         dc = fvp.parse_quote_csv((FINVIZ_SPY / "SPY_d.csv").read_text())[0]
-        days = sorted(dc)
-        g = fvp.day_candles({"tickers": ["SPY"], "history": {d: {"SPY": b} for d, b in dc.items()}}, 5)
-        self.assertEqual(len(g["history"]), len(days) // 5)
-        last = g["history"][days[-1]]["SPY"]
+        days = sorted(dc)  # 2026-09-04 .. 2026-10-30
+        sessions = chart_sessions(days[0], days[-1])
+        self.assertEqual((sessions[0], sessions[-1]), ("2026-01-02", "2026-12-31"))
+        g = candle_grid.candles({d: {"SPY": b} for d, b in dc.items()}, 5, sessions, days[-1])
+        # 2026's 5-day candles on TradingView's grid; 10-27..11-02 has not closed on 10-30
+        self.assertEqual(sorted(g["history"]), ["2026-09-04", "2026-09-14", "2026-09-21", "2026-09-28",
+                                                "2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26"])
+        self.assertEqual(g["forming"][0], "2026-10-27")
+        self.assertEqual(g["starts"]["2026-10-26"], "2026-10-20")
+        block = [d for d in days if "2026-10-20" <= d <= "2026-10-26"]
+        self.assertEqual(len(block), 5)
+        last = g["history"]["2026-10-26"]["SPY"]
         self.assertEqual((last["o"], last["h"], last["l"], last["c"], last["v"]),
-                         (dc[days[-5]]["o"], max(dc[d]["h"] for d in days[-5:]), min(dc[d]["l"] for d in days[-5:]),
-                          dc[days[-1]]["c"], sum(dc[d]["v"] for d in days[-5:])))
-        ref = load_fmfi()  # the script's own grouping (command line) agrees with the agent's
-        rd, rh, rl, rc, rv = ref.group_candles(days, [dc[d]["h"] for d in days], [dc[d]["l"] for d in days],
-                                               [dc[d]["c"] for d in days], [dc[d]["v"] for d in days], 5)
-        self.assertEqual(rd, sorted(g["history"]))
-        self.assertEqual(rh, [g["history"][d]["SPY"]["h"] for d in rd])
+                         (dc[block[0]]["o"], max(dc[d]["h"] for d in block), min(dc[d]["l"] for d in block),
+                          dc[block[-1]]["c"], sum(dc[d]["v"] for d in block)))
+        # the fixture starts on the last day of the 08-31..09-04 candle: built from the one bar it has
+        self.assertEqual(g["history"]["2026-09-04"]["SPY"]["c"], dc["2026-09-04"]["c"])
+        # its 09-07 bar (Labor Day, not a session) joins the next candle, never the one that closed 09-04
+        self.assertIn("2026-09-07", dc)
+        self.assertEqual(g["history"]["2026-09-14"]["SPY"]["o"], dc["2026-09-07"]["o"])
 
 
 class TestCandleRuns(unittest.TestCase):
@@ -1353,6 +1363,13 @@ class TestCandleRuns(unittest.TestCase):
         rows = list(csv.DictReader((out / "signals.csv").open())) if (out / "signals.csv").is_file() else []
         return res, (out / "output.txt").read_text(), {r["Ticker"]: r for r in rows}, out
 
+    def grid_reference(self, ticker, n_days, asof):
+        """FMFI computed from candles built independently on TradingView's bar grid."""
+        daily = {d: {ticker: MARKET[d][ticker]} for d in MARKET if d <= asof and ticker in MARKET[d]}
+        g = candle_grid.candles(daily, n_days, chart_sessions(min(daily), asof), asof)["history"]
+        keys = sorted(g)
+        return self.ref.evaluate(keys, *([g[k][ticker][x] for k in keys] for x in "hlcv"), 3, 14, 7, 1)
+
     def reference(self, ticker_bars, n_days=1):
         """FMFI computed directly from (day, bar) pairs, grouped with the script's own function."""
         days = [d for d, _ in ticker_bars]
@@ -1369,12 +1386,20 @@ class TestCandleRuns(unittest.TestCase):
         self.assertEqual((res["status"], res["candles"], res["asof"]), ("ok", "5d", "2026-10-23"), log)
         self.assertIn("5-day candles", log)
         self.assertIn("Built 5-day candles from", log)
+        # 10-23 is inside the 10-20..10-26 candle, so the newest completed candle is 10-13..10-19
+        self.assertIn("same bar grid as a TradingView chart", log)
+        self.assertIn("Newest completed 5-day candle: 2026-10-13 to 2026-10-19", log)
+        self.assertIn("The 5-day candle starting 2026-10-20 closes on 2026-10-26, so it is not evaluated yet.", log)
+        self.assertEqual((res["candle_start"], res["candle_end"]), ("2026-10-13", "2026-10-19"))
+        cache = json.loads((out / "history_cache.json").read_text())
+        self.assertEqual(max(cache["history"]), "2026-10-19")
+        self.assertEqual(cache["candle_starts"]["2026-10-19"], "2026-10-13")
         checked = 0
         for t in self.tickers[:-1]:
-            bars = [(d, MARKET[d][t]) for d in sorted(MARKET) if d <= "2026-10-23" and t in MARKET[d]]
-            want = self.reference(bars, 5)
+            want = self.grid_reference(t, 5, "2026-10-23")
             got = rows[t]
             self.assertEqual(got["Candles"], "5-day")
+            self.assertEqual(got["As_Of"], "2026-10-19")
             self.assertEqual(got["As_Of"], want["As_Of"])
             self.assertAlmostEqual(float(got["Original_MFI"]), want["Original_MFI"], places=3, msg=t)
             self.assertAlmostEqual(float(got["Fourier_MF"]), want["Fourier_MF"], places=3, msg=t)

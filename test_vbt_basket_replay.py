@@ -7,6 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import candle_grid
+from paper_trading.market import chart_sessions
+
 
 class RangeSubmission(unittest.TestCase):
     def test_selected_and_all_replay_each_day_without_future_prices(self):
@@ -92,7 +95,12 @@ class RangeSubmission(unittest.TestCase):
                 self.assertEqual((data["candle_days"], data["holds"], data["entry_basis"]), (4, [7], "signal_close"))
                 self.assertEqual(data["warmup_sessions"], {"CCCC": 8})
                 self.assertEqual([b["day"] for b in data["series"]["ANF"]], days)
-                self.assertEqual([b["day"] for b in data["series"]["ANF"] if b["signal"]], days[3::4])
+                # one signal per completed 4-day candle, on its last session, on TradingView's bar grid
+                closes = [block[-1] for block in candle_grid.session_blocks(chart_sessions(days[0], days[-1]), 4)]
+                self.assertEqual([b["day"] for b in data["series"]["ANF"] if b["signal"]],
+                                 [d for d in closes if d in days])
+                self.assertEqual(data["series"]["ANF"][0]["day"], "2026-07-01")
+                self.assertTrue(data["series"]["ANF"][0]["signal"])  # the candle 06-26..07-01 closes in range
                 with self.assertRaisesRegex(ValueError, "at least 5 NYSE sessions"):
                     submit(manager, dict(rid=rid, symbols="ALL", start=days[0], end=days[3], candle_days="5"),
                            lambda _: symbols)

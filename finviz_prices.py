@@ -199,30 +199,6 @@ def minute_candles(bars: Dict[Tuple[str, int], dict], minutes: int, now_utc: dt.
     return out
 
 
-def day_candles(cache: dict, n: int, max_candles: int = MAX_CANDLES) -> dict:
-    """A daily history_cache -> n-trading-day candles per ticker. Each ticker's newest candle ends on its
-    last day; oldest days that don't fill a candle are left out. Key = the candle's last day.
-    high = highest, low = lowest, open = first open, close = last close, volume = total."""
-    if n <= 1:
-        return cache
-    per: Dict[str, List[Tuple[str, dict]]] = {}
-    for day in sorted(cache["history"]):
-        for sym, bar in cache["history"][day].items():
-            per.setdefault(sym, []).append((day, bar))
-    history: Dict[str, Dict[str, dict]] = {}
-    for sym, bars in per.items():
-        candles = []
-        for i in range(len(bars) % n, len(bars), n):
-            blk = [b for _, b in bars[i:i + n]]
-            candles.append((bars[i + n - 1][0], {
-                "o": float(blk[0].get("o", blk[0]["c"])), "h": max(float(b["h"]) for b in blk),
-                "l": min(float(b["l"]) for b in blk), "c": float(blk[-1]["c"]),
-                "v": math.fsum(float(b.get("v") or 0.0) for b in blk)}))
-        for day, bar in candles[-max_candles:]:
-            history.setdefault(day, {})[sym] = bar
-    return {"tickers": sorted(per), "history": history}
-
-
 def last_close(now_utc: dt.datetime) -> dt.datetime:
     """The most recent weekday 16:00 ET at or before now (UTC). Market holidays are not known here,
     so a holiday counts as a close: that only causes one extra download, never stale data."""

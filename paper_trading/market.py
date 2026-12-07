@@ -125,6 +125,23 @@ def exchange():
     return xcals.get_calendar("XNYS", side="left")
 
 
+def chart_sessions(first_day, last_day):
+    """NYSE sessions (ISO days) covering first_day..last_day, in whole calendar years.
+
+    Multi-day candles are counted from the first session of each year (see candle_grid), so the list
+    starts at a year's first session and runs to the end of last_day's year. A leading year the
+    calendar only partly knows is left out, because its candles could not be counted correctly."""
+    calendar = exchange()
+    known_from, known_to = calendar.first_session.date(), calendar.last_session.date()
+    start = dt.date(int(first_day[:4]), 1, 1)
+    if start < known_from:
+        start = dt.date(known_from.year + 1, 1, 1)
+    end = min(dt.date(int(last_day[:4]), 12, 31), known_to)
+    if start > end:
+        return []
+    return [day.date().isoformat() for day in calendar.sessions_in_range(start, end)]
+
+
 def open_minute(stamp):
     import pandas as pd
 

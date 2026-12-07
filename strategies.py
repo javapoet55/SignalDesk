@@ -974,13 +974,30 @@ class StrategyManager:
             asof = today
         else:
             asof = [d for d in days if d <= scan_day][-1] if any(d <= scan_day for d in days) else days[-1]
-        if n_candle > 1:  # n-day candles, each ticker's newest one ending on its last day up to the as-of day
-            daily_n = len([d for d in days if d <= asof])
-            cache = fvp.day_candles({"tickers": cache.get("tickers", []),
-                                     "history": {d: cache["history"][d] for d in days if d <= asof}}, n_candle)
+        if n_candle > 1:  # completed n-day candles on TradingView's bar grid, keyed by their last session
+            import candle_grid
+            from paper_trading.market import chart_sessions
+
+            daily = [d for d in days if d <= asof]
+            sessions = chart_sessions(daily[0], asof)
+            grid = candle_grid.candles({d: cache["history"][d] for d in daily}, n_candle, sessions, asof,
+                                       max_candles=fvp.MAX_CANDLES)
+            if not grid["history"]:
+                note(f"No completed {candles_label(spec)} candle is available as of {asof}.")
+                return finish("error", error="no price data")
+            cache = {"tickers": sorted({t for row in grid["history"].values() for t in row}),
+                     "history": grid["history"], "candle_starts": grid["starts"]}
             days = sorted(cache["history"])
-            note(f"Built {candles_label(spec)} candles from {daily_n} trading days: {len(days)} candle end dates "
-                 "(each ticker's newest candle ends on its last trading day).")
+            label = candles_label(spec)
+            note(f"Built {label} candles from {len(daily)} trading days: {len(days)} completed candles, on the "
+                 "same bar grid as a TradingView chart (sessions are counted from the first trading day of each "
+                 "year).")
+            note(f"Newest completed {label} candle: {grid['starts'][days[-1]]} to {days[-1]} "
+                 f"(TradingView shows it at {grid['starts'][days[-1]]}).")
+            if grid["forming"]:
+                note(f"The {label} candle starting {grid['forming'][0]} closes on {grid['forming'][-1]}, so it is "
+                     "not evaluated yet.")
+            meta.update(candle_start=grid["starts"][days[-1]], candle_end=days[-1])
         extra = [t for t in (strat.get("timeframes") or []) if t != "1d"]
         if extra and strat["kind"] == "generic" and n_candle == 1:
             cache["timeframes"] = self._extra_timeframes(tickers, extra, mode, scan_day, asof, started, note)

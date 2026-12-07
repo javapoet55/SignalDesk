@@ -47,6 +47,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import candle_grid  # noqa: E402
 import macdgen_v5_finviz as v5  # noqa: E402
 
 
@@ -464,24 +465,6 @@ def run_script(mod, path: Path, info: dict, a, out: Path) -> int:
     return code
 
 
-def _day_candles(history: dict, symbols, n: int, sessions) -> dict:
-    """Aggregate consecutive blocks on a shared session grid, keyed by their closing date."""
-    out: dict = {}
-    for i in range(0, len(sessions) - n + 1, n):
-        days = sessions[i:i + n]
-        prices = [history.get(day, {}) for day in days]
-        for sym in symbols:
-            if any(sym not in row for row in prices):
-                continue
-            block = [row[sym] for row in prices]
-            highs = [float(b.get("h", max(b.get("o", b["c"]), b["c"]))) for b in block]
-            lows = [float(b.get("l", min(b.get("o", b["c"]), b["c"]))) for b in block]
-            out.setdefault(days[-1], {})[sym] = {
-                "o": float(block[0].get("o", block[0]["c"])), "h": max(highs), "l": min(lows),
-                "c": float(block[-1]["c"]), "v": sum(float(b.get("v") or 0.0) for b in block)}
-    return out
-
-
 def fired_signals(mod, row):
     """Which of the strategy's active buy conditions fired on a BUY row, in the strategy's own order.
 
@@ -512,14 +495,14 @@ def replay_daily(a) -> int:
     universe = {s for prices in history.values() for s in prices}
     keys = {v5.cache_symbol(symbol, universe) for symbol in symbols}
     candle_days = getattr(a, "candle_days", None) or 1
+    starts = {}
     if candle_days > 1:
-        # Align the first in-range candle to the start of the selected interval.
-        # Trim only incomplete warm-up and trailing blocks, even if the end date moves.
+        # Completed candles on TradingView's bar grid (counted from each year's first session). A candle
+        # is evaluated on its last session, when its close is known; the one still forming is left out.
         sessions = cache["replay_calendar"]
-        first = len(sessions) - a.sessions
-        dates = set(sessions[first:])
-        history = _day_candles(history, keys | ({"SPY"} & universe), candle_days,
-                               sessions[first % candle_days:])
+        dates = set([d for d in sessions if d <= a.asof][-a.sessions:])
+        grid = candle_grid.candles(history, candle_days, sessions, a.asof, keys | ({"SPY"} & universe))
+        history, starts = grid["history"], grid["starts"]
     else:
         dates = [d for d in sorted(history) if d <= a.asof and keys.issubset(history[d])]
         dates = set(dates[-a.sessions :])
@@ -544,7 +527,8 @@ def replay_daily(a) -> int:
                 raise ValueError("The strategy does not offer the buy signal " + ", ".join(picked) + ".")
             mod.STATUS_ON = tuple(picked)  # the buy conditions chosen for this backtest
         rows = mod.finviz_signals(
-            symbols.copy(), day, {"tickers": cache.get("tickers", []), "history": past}
+            symbols.copy(), day, {"tickers": cache.get("tickers", []), "history": past,
+                                  **({"candle_starts": {d: starts[d] for d in past}} if starts else {})}
         )
         if not isinstance(rows, list):
             raise ValueError("The strategy did not return a signal list.")
