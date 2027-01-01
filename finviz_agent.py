@@ -863,7 +863,7 @@ def write_csv(results: Sequence[ScreenResult], timeframes: Sequence[Timeframe], 
     cols = [
         "run_utc", "timeframe", "screen", "screen_type", "rank", "ticker", "company", "sector",
         "industry", "metric_pct", "metric_raw", "price", "change_today_pct", "volume",
-        "rel_volume", "market_cap", "screen_stocks", "screen_eligible",
+        "rel_volume", "avg_volume", "market_cap", "screen_stocks", "screen_eligible",
     ]
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
@@ -883,7 +883,8 @@ def write_csv(results: Sequence[ScreenResult], timeframes: Sequence[Timeframe], 
                         row.fields.get("industry", ""), "" if m is None else f"{m:.4f}",
                         row.fields.get(tf.column_key, ""), "" if pr is None else f"{pr:.4f}",
                         "" if ch is None else f"{ch:.4f}", row.fields.get("volume", ""),
-                        row.fields.get("rel_volume", ""), row.fields.get("market_cap", ""),
+                        row.fields.get("rel_volume", ""), row.fields.get("avg_volume", ""),
+                        row.fields.get("market_cap", ""),
                         ranked.total_rows, ranked.eligible,
                     ])
 
