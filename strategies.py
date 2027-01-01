@@ -105,6 +105,14 @@ CANDLE_RE = re.compile(r"^([1-9][0-9]{0,2})([dm])$")
 CANDLE_LIMITS = {"d": (1, 30), "m": (1, 390)}
 
 
+# Ticker source: every stock FinViz lists, instead of the tickers a screener preset found.
+# The universe is fetched once and written as an ordinary scan folder, so the Optional ticker
+# filters below (and everything else downstream) treat it exactly like a normal scan.
+MARKET_SCAN = "market"
+MARKET_MARKER = "market.json"
+MARKET_MAX_AGE_SEC = 900  # reuse a whole-market fetch this recent instead of pulling it again
+
+
 UNIVERSE_FIELDS = (
     ("price_min", "Minimum stock price ($)"),
     ("price_max", "Maximum stock price ($)"),
@@ -400,10 +408,12 @@ class StrategyManager:
         self.prices = px.PriceStore(data_dir / "prices", history_days, log)
         token = (env.get("FINVIZ_API_TOKEN") or env.get("FINVIZ_API_KEY") or "").strip()
         self.finviz = None
+        self.finviz_client = None  # the raw export client, used for the whole-market ticker source
         if token:
             fv_client = fa.FinvizClient(token, base_url=env.get("FINVIZ_BASE_URL") or fa.DEFAULT_BASE_URL,
                                         min_interval=float(env.get("FINVIZ_PRICE_INTERVAL", "0.55") or 0.55),
                                         log=log)
+            self.finviz_client = fv_client
             self.finviz = fvp.FinvizPriceSource(fv_client, data_dir / "prices" / "finviz", history_days, log=log)
         # FinViz (same token as the scans) is the default; Massive only when asked for or no FinViz token.
         choice = (env.get("PRICE_SOURCE") or "").strip().lower()
@@ -757,7 +767,7 @@ class StrategyManager:
             raise ValueError(f"Strategy '{name}' no longer exists. Reload the page.")
         if mode not in ("close", "intraday"):
             raise ValueError("Unknown data mode.")
-        if scan != "latest" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}", scan):
+        if scan not in ("latest", MARKET_SCAN) and not re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}", scan):
             raise ValueError("Unknown scan.")
         with self._queue_lock:
             # the same strategy on the same scan with the same prices is already waiting or running
@@ -860,7 +870,74 @@ class StrategyManager:
                 with self._queue_lock:
                     self.current = None
 
+    def _recent_market_scan(self, now: dt.datetime) -> Optional[Path]:
+        """The newest whole-market folder still inside MARKET_MAX_AGE_SEC, if there is one."""
+        if not self.reports_dir.is_dir():
+            return None
+        best = None
+        for p in self.reports_dir.iterdir():
+            if not (p.is_dir() and (p / MARKET_MARKER).is_file() and (p / "tickers.txt").is_file()):
+                continue
+            try:
+                when = dt.datetime.strptime(p.name, "%Y-%m-%d_%H%M%S").replace(tzinfo=self.tz)
+            except ValueError:
+                continue
+            if (now - when).total_seconds() <= MARKET_MAX_AGE_SEC and (best is None or p.name > best.name):
+                best = p
+        return best
+
+    def build_market_scan(self, note: Optional[Callable[[str], None]] = None) -> Path:
+        """Fetch every ticker FinViz lists and write it as a scan folder; return that folder.
+
+        Written in the ordinary scan shape (tickers.txt + top_gainers.csv), so
+        filter_scan_tickers applies the Optional ticker filters to it unchanged - the
+        minimum price and market cap you set still decide which tickers are actually
+        priced and run. That ordering matters: the filters cut the list BEFORE any price
+        history is fetched, which is what keeps a whole-market run affordable.
+
+        A fetch this recent is reused rather than repeated, so selecting several
+        strategies does not pull the whole market once per strategy.
+        """
+        say = note or self.log
+        now = utc_now().astimezone(self.tz)
+        recent = self._recent_market_scan(now)
+        if recent is not None:
+            say(f"Reusing the whole-market ticker list from {recent.name}.")
+            return recent
+        if self.finviz_client is None:
+            raise ValueError("Scanning the whole stock market needs FINVIZ_API_TOKEN "
+                             "(the same Elite token the scans use).")
+        params = {"v": fa.CUSTOM_VIEW, "c": ",".join(str(c.finviz_id) for c in fa.COLUMNS)}
+        say("Fetching every ticker FinViz lists ...")
+        parsed = fa.parse_export(self.finviz_client.export_csv(params), ("ticker", "price", "market_cap"))
+        seen, rows = set(), []
+        for row in parsed.rows:
+            sym = (row.fields.get("ticker") or "").strip().upper()
+            if sym and sym not in seen:
+                seen.add(sym)
+                rows.append(row)
+        if not rows:
+            raise ValueError("FinViz returned no tickers for the whole-market list.")
+        folder = self.reports_dir / now.strftime("%Y-%m-%d_%H%M%S")
+        folder.mkdir(parents=True, exist_ok=True)
+        tickers = [(r.fields.get("ticker") or "").strip().upper() for r in rows]
+        (folder / "tickers.txt").write_text(
+            fa.render_tickers_txt(tickers, utc_now().isoformat(timespec="seconds"), self.tz), encoding="utf-8")
+        with (folder / "top_gainers.csv").open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["ticker", "price", "market_cap"])
+            for r in rows:
+                writer.writerow([(r.fields.get("ticker") or "").strip().upper(),
+                                 r.fields.get("price", ""), r.fields.get("market_cap", "")])
+        _atomic_json(folder / MARKET_MARKER,
+                     {"source": "whole stock market", "tickers": len(tickers),
+                      "fetched_utc": utc_now().isoformat(timespec="seconds")})
+        say(f"Whole-market ticker list: {len(tickers)} tickers.")
+        return folder
+
     def _resolve_scan(self, scan: str) -> Optional[Path]:
+        if scan == MARKET_SCAN:
+            return self.build_market_scan()
         if scan == "latest":
             runs = sorted((p for p in self.reports_dir.iterdir()
                            if p.is_dir() and re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}", p.name)),

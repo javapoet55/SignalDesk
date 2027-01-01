@@ -1291,6 +1291,10 @@ border-radius:8px;padding:9px 10px}.tvhint{font-size:13px}.tvbtns{display:flex;j
 """
 
 TICKER_FRESH = "fresh"
+# Every stock FinViz lists, instead of a screener preset's hits. The Optional ticker
+# filters still apply: strategies.build_market_scan writes the universe as an ordinary
+# scan folder, so filter_scan_tickers trims it before any prices are fetched.
+TICKER_MARKET = sm.MARKET_SCAN
 
 
 _ACRONYMS = {"fmfi", "rsi", "macd", "ema", "sma", "atr", "vwap", "adx", "obv", "roc", "mfi", "cci", "ma", "bb", "spy",
@@ -1323,7 +1327,7 @@ def _job_text(app: App, j: dict) -> str:
     s = app.settings
     n = len(j["names"])
     who = f"{n} strateg{'y' if n == 1 else 'ies'}"
-    src = {"latest": "latest scan", TICKER_FRESH: "new scan first"}.get(j["scan"], f"scan {_stamp_label(j['scan'])}")
+    src = {"latest": "latest scan", TICKER_FRESH: "new scan first", TICKER_MARKET: "entire stock market"}.get(j["scan"], f"scan {_stamp_label(j['scan'])}")
     basis = ("intraday" if j["mode"] == "intraday" else "latest close") + (
         f" · {sm.candles_label(j['candles'])} candles" if j.get("candles", "1d") != "1d" else "")
     if j["repeat"] == "once":
@@ -1429,7 +1433,8 @@ def render_strategies(app: App) -> str:
     out.append(_flash_html(app, "strategies"))
 
     latest_label = f"Latest scan · {_stamp_label(runs[0].stamp)}" if runs else "Latest scan (none yet)"
-    scan_opts = [("latest", latest_label), (TICKER_FRESH, "New scan at run time")] + [
+    scan_opts = [(TICKER_MARKET, "Entire stock market (all tickers)"),
+                 ("latest", latest_label), (TICKER_FRESH, "New scan at run time")] + [
         (r.stamp, _scan_label(r)) for r in runs]
     if sel_scan not in {v for v, _ in scan_opts}:
         sel_scan = "latest"
@@ -3272,7 +3277,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Select at least one strategy.")
         if mode not in ("close", "intraday"):
             raise ValueError("Unknown price basis.")
-        if not (scan in ("latest", TICKER_FRESH) or STAMP_RE.match(scan)):
+        if not (scan in ("latest", TICKER_FRESH, TICKER_MARKET) or STAMP_RE.match(scan)):
             raise ValueError("Unknown ticker source.")
         candles = sm.candles_spec(form.get("cn", "1"), form.get("cu", "days"))
         filters = sm.universe_filters(form)
@@ -3302,7 +3307,7 @@ class Handler(BaseHTTPRequestHandler):
         zone = f" {first.astimezone(app.settings.tz):%Z}" if first else ""
         day = ("every weekday" if when == "weekdays"
                else f"{dt.datetime.fromisoformat(jobs[0]['at_utc']).astimezone(app.settings.tz):%a %b %d}")
-        src = {"latest": "latest scan", TICKER_FRESH: "new scan first"}.get(scan, f"scan {_stamp_label(scan)}")
+        src = {"latest": "latest scan", TICKER_FRESH: "new scan first", TICKER_MARKET: "entire stock market"}.get(scan, f"scan {_stamp_label(scan)}")
         return (f"Scheduled {len(jobs)} runs: {who} · {day} at {', '.join(j['time'] for j in jobs)}{zone} · {src} · "
                 f"{'intraday' if mode == 'intraday' else 'latest close'}. Each time is listed below with its own Cancel.")
 
