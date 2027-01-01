@@ -118,7 +118,16 @@ UNIVERSE_FIELDS = (
     ("price_max", "Maximum stock price ($)"),
     ("cap_min", "Minimum market cap ($M)"),
     ("cap_max", "Maximum market cap ($M)"),
+    ("vol_min", "Minimum average volume (shares)"),
 )
+
+# filter key -> the top_gainers.csv column it reads, and how that column's text scales.
+# "cap" is written in millions ("3.5B"); "vol" is a share count ("1.23M").
+FILTER_COLUMNS = {
+    "price": ("price", None),
+    "cap": ("market_cap", "millions"),
+    "vol": ("avg_volume", "shares"),
+}
 
 
 def universe_filters(form: dict) -> dict:
@@ -139,11 +148,18 @@ def universe_filters(form: dict) -> dict:
     return filters
 
 
-def _scan_number(raw: str, market_cap: bool = False) -> Optional[float]:
+_SUFFIX_SCALES = {
+    "millions": {"K": .001, "M": 1, "B": 1000, "T": 1000000},      # market cap, reported in $M
+    "shares": {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12},           # average volume, a share count
+}
+
+
+def _scan_number(raw: str, market_cap: bool = False, unit: Optional[str] = None) -> Optional[float]:
     text = (raw or "").strip().upper().replace(",", "").lstrip("$")
     scale = 1
-    if market_cap and text[-1:] in ("K", "M", "B", "T"):
-        scale = {"K": .001, "M": 1, "B": 1000, "T": 1000000}[text[-1]]
+    scales = _SUFFIX_SCALES["millions"] if market_cap else _SUFFIX_SCALES.get(unit or "")
+    if scales and text[-1:] in scales:
+        scale = scales[text[-1]]
         text = text[:-1]
     try:
         value = float(text) * scale
@@ -152,22 +168,37 @@ def _scan_number(raw: str, market_cap: bool = False) -> Optional[float]:
         return None
 
 
-def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict) -> List[str]:
+def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
+                        note: Optional[Callable[[str], None]] = None) -> List[str]:
     path = scan_dir / "top_gainers.csv"
     if not path.is_file():
         raise ValueError("This scan has no price and market-cap snapshot. Choose another scan or run a new scan.")
     snapshots = {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
-        for row in csv.DictReader(handle):
+        reader = csv.DictReader(handle)
+        present = set(reader.fieldnames or ())
+        for row in reader:
             ticker = (row.get("ticker") or "").strip().upper()
             snapshot = snapshots.setdefault(ticker, {})
-            for field, column in (("price", "price"), ("cap", "market_cap")):
-                value = _scan_number(row.get(column), market_cap=field == "cap")
+            for field, (column, unit) in FILTER_COLUMNS.items():
+                if column not in present:
+                    continue
+                value = _scan_number(row.get(column), unit=unit)
                 if value is not None:
                     snapshot.setdefault(field, value)
 
+    # A scan taken before a filter's column existed has no data for it. Excluding every
+    # ticker then would look like "nothing matched" when the truth is "this scan cannot
+    # answer that"; skip the filter and say so instead.
+    skipped = sorted({key.split("_")[0] for key in filters
+                      if FILTER_COLUMNS.get(key.split("_")[0], ("", None))[0] not in present})
+    active = {key: bound for key, bound in filters.items() if key.split("_")[0] not in skipped}
+    if skipped and note:
+        note("This scan has no " + ", ".join(FILTER_COLUMNS[f][0] for f in skipped)
+             + " column, so that filter was skipped. Re-run the scan to record it.")
+
     def matches(ticker: str) -> bool:
-        for key, bound in filters.items():
+        for key, bound in active.items():
             field, side = key.split("_")
             value = snapshots.get(ticker.upper(), {}).get(field)
             if value is None or (side == "min" and value < bound) or (side == "max" and value > bound):
@@ -925,10 +956,11 @@ class StrategyManager:
             fa.render_tickers_txt(tickers, utc_now().isoformat(timespec="seconds"), self.tz), encoding="utf-8")
         with (folder / "top_gainers.csv").open("w", newline="", encoding="utf-8") as fh:
             writer = csv.writer(fh)
-            writer.writerow(["ticker", "price", "market_cap"])
+            writer.writerow(["ticker", "price", "market_cap", "avg_volume", "sector"])
             for r in rows:
                 writer.writerow([(r.fields.get("ticker") or "").strip().upper(),
-                                 r.fields.get("price", ""), r.fields.get("market_cap", "")])
+                                 r.fields.get("price", ""), r.fields.get("market_cap", ""),
+                                 r.fields.get("avg_volume", ""), r.fields.get("sector", "")])
         _atomic_json(folder / MARKET_MARKER,
                      {"source": "whole stock market", "tickers": len(tickers),
                       "fetched_utc": utc_now().isoformat(timespec="seconds")})
@@ -1000,7 +1032,7 @@ class StrategyManager:
             meta["filters"] = filters
             before = len(tickers)
             try:
-                tickers = filter_scan_tickers(scan_dir, tickers, filters)
+                tickers = filter_scan_tickers(scan_dir, tickers, filters, note)
             except ValueError as error:
                 note(str(error))
                 return finish("error", error=str(error))
