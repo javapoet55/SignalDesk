@@ -22,7 +22,7 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import functools
-import hashlib
+import builder_rules
 import json
 import math
 import os
@@ -665,7 +665,30 @@ class StrategyManager:
         with self._file_lock:
             return self._upload_strategy(filename, content)
 
-    def _upload_strategy(self, filename: str, content: bytes) -> str:
+    def import_new(self, filename, content, builder=None):
+        """Builder uploads can reuse identical code, but never replace a strategy."""
+        with self._file_lock:
+            base = Path(filename or "").name
+            if not base.lower().endswith(".py"):
+                raise ValueError("Choose a Python file ending in .py.")
+            stem = re.sub(r"[^A-Za-z0-9_.-]", "_", base[:-3])[:80].strip("._-") or "strategy"
+            if builder and (base != filename or stem != base[:-3] or not NAME_RE.fullmatch(stem)):
+                raise ValueError("Use a unique strategy name of up to 80 letters, numbers, dots, dashes or underscores.")
+            existing = self.meta()
+            name, i = stem, 1
+            while name in existing or (self.scripts_dir / f"{name}.py").exists():
+                if builder:
+                    raise ValueError("That name already exists. Choose a new name to keep both strategies.")
+                path = self.scripts_dir / f"{name}.py"
+                if (name in existing and not existing[name].get("builder")
+                        and regular_file(path, self.scripts_dir) and path.read_bytes() == content):
+                    return name
+                i += 1
+                name = f"{stem[:70]}_{i}"
+            self._upload_strategy(name + ".py", content, builder)
+            return name
+
+    def _upload_strategy(self, filename: str, content: bytes, builder=None) -> str:
         if self.sandbox_error:
             raise ValueError("Strategies can't run on this server right now: " + self.sandbox_error)
         base = Path(filename or "").name
@@ -720,8 +743,10 @@ class StrategyManager:
             prev = m.get(name, {})
             m[name] = {"file": f"{name}.py", "kind": result["kind"],
                        "uploaded_utc": utc_now().isoformat(timespec="seconds"),
-                       "sha256": hashlib.sha256(content).hexdigest()[:12], "bytes": len(content),
+                       "sha256": builder_rules.version(content, builder), "bytes": len(content),
                        "auto": prev.get("auto", False), "auto_mode": prev.get("auto_mode", "close")}
+            if builder:
+                m[name]["builder"] = builder
             if prev.get("tv_url"):
                 m[name]["tv_url"] = prev["tv_url"]
             if result.get("candles") is True:
@@ -809,7 +834,7 @@ class StrategyManager:
                 raise ValueError("A strategy with this name already exists. Restore was cancelled to avoid overwriting it.")
             # Apply the same sandbox validation as a new upload. A version rollback also archives
             # the current active file first, so the rollback itself is recoverable.
-            self.upload_strategy(f"{name}.py", content)
+            self._upload_strategy(f"{name}.py", content, record.get("metadata", {}).get("builder"))
             if bucket == "trash":
                 self.vault.remove(bucket, id)
             return (f"Restored '{name}' from the recycle bin." if bucket == "trash"
@@ -950,6 +975,14 @@ class StrategyManager:
     def _work(self) -> None:
         while True:
             job = self._jobs.get()
+            # Drafts use the same serial worker and sandbox, without a run-history entry.
+            if "preview" in job:
+                self._cancel_event.clear()
+                try:
+                    job["preview"].set_result(self.preview(job["draft"], job["scan"]))
+                except Exception as error:
+                    job["preview"].set_exception(error)
+                continue
             with self._queue_lock:
                 if job.get("cancelled"):
                     continue
@@ -1110,13 +1143,29 @@ class StrategyManager:
         p = self.reports_dir / scan
         return p if (p / "tickers.txt").is_file() else None
 
-    def _run(self, job: dict) -> None:
+    def preview(self, draft, scan):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            work = Path(temp)
+            work.chmod(0o755)
+            info, source = draft
+            script = work / "strategy.py"
+            script.write_bytes(source)
+            script.chmod(0o644)
+            result = {}
+            self._run({"name": "preview", "mode": "close", "scan": scan, "reason": "preview"},
+                      draft=dict(info, file=str(script.resolve())), work=work, preview=result)
+            if not result:
+                raise ValueError("Preview failed. Check the strategy and available daily prices.")
+            return result
+
+    def _run(self, job: dict, *, draft=None, work=None, preview=None) -> None:
         name, mode = job["name"], job["mode"]
         started = utc_now()
         base = f"{started.astimezone(self.tz):%Y-%m-%d_%H%M%S}_{name}"
         rid, n = base, 1
         while True:  # the same strategy can start twice in one second (auto-run + schedule): never collide
-            out = self.results_dir / rid
+            out = (work or self.results_dir) / rid
             try:
                 out.mkdir(parents=True)
                 break
@@ -1142,16 +1191,22 @@ class StrategyManager:
             if self._cancel_event.is_set():
                 raise RunCancelled()
             meta.update(status=status, finished_utc=utc_now().isoformat(timespec="seconds"), **extra)
+            if preview is not None and status != "ok":
+                raise ValueError(extra.get("error") or "Preview failed. Check the base strategy and daily prices.")
             _atomic_json(out / "meta.json", meta)
             self.log(f"strategy {name}: {status}")
             if status == "ok" and job.get("reason") == "scheduled" and (out / "signals.csv").is_file():
                 _atomic_json(out / "drive_delivery.json", {"status": "pending"})
 
-        strat = self.meta().get(name)
+        strat = draft or self.meta().get(name)
         if not strat or not (self.scripts_dir / strat["file"]).is_file():
             note("The strategy file was removed before this run started.")
             return finish("error", error="strategy removed")
         meta["strategy_sha256"] = strat.get("sha256")
+        builder = strat.get("builder")
+        if builder and (mode != "close" or job.get("candles", "1d") != "1d"):
+            return finish("error", error="AI Strategy Builder rules require daily close runs.")
+        needed = builder_rules.history_needed(builder["layers"]) if builder else 0
         scan_dir = self._resolve_scan(job["scan"])
         if scan_dir is None:
             note("No scan with a tickers.txt was found. Run a scan first.")
@@ -1197,9 +1252,11 @@ class StrategyManager:
             return self._run_minutes(strat, tickers, n_candle, mode, scan_dir.name[:10], started, out, log_path,
                                      meta, note, finish)
         if self.price_source == "finviz":
+            window = None
+            if self.finviz and (n_candle > 1 or needed):
+                window = max(needed, min(self.finviz.history_days * n_candle, 2600))
             cache_info = self._prices_from_finviz(tickers, mode, scan_dir.name[:10], started, note,
-                                                  history_days=min(self.finviz.history_days * n_candle, 2600)
-                                                  if n_candle > 1 else None)
+                                                  history_days=window)
             if cache_info is None:
                 return finish("error", error="no price data")
             cache, info, intraday = cache_info
@@ -1214,6 +1271,11 @@ class StrategyManager:
         scan_day = scan_dir.name[:10]
         today = started.astimezone(px.ET).date().isoformat()
         cache_path = out / "history_cache.json"
+        if builder:
+            # Historical scans must not expose later sessions to the base strategy.
+            cache = dict(cache, history={d: bars for d, bars in cache["history"].items() if d <= scan_day})
+            if not cache["history"]:
+                return finish("error", error="No daily prices available on or before the selected scan.")
         days = sorted(cache["history"])
         if intraday and info.get("last_day") == today:
             asof = today
@@ -1255,7 +1317,7 @@ class StrategyManager:
         note(f"Prices ({source_label}): {len(days)} {'days' if n_candle == 1 else candles_label(spec) + ' candles'} "
              f"({days[0]} → {days[-1]}); as of {asof}"
              + (f"; {info['intraday']}" if intraday and info.get("intraday") else ""))
-        self._run_strategy(strat, out, log_path, cache_path, asof, note, finish, spec)
+        self._run_strategy(strat, out, log_path, cache_path, asof, note, finish, spec, cache["history"], preview)
 
     def _extra_timeframes(self, tickers, tfs, mode, scan_day, asof, started, note) -> Dict[str, dict]:
         """Minute bars a strategy asked for with TIMEFRAMES (e.g. ["1m", "30m", "1d"]), in addition to the
@@ -1350,13 +1412,15 @@ class StrategyManager:
             note("Market is open: today's unfinished bar was left out (latest close mode).")
         return cache, info, intraday
 
-    def _prices_from_massive(self, tickers, mode, scan_day, started, note):
+    def _prices_from_massive(self, tickers, mode, scan_day, started, note, needed=0):
         if self.client is not None:
             try:
                 before = len(self.prices.trading_days())
                 note("Updating daily prices from Massive" + (" (first run: downloading history; on a free "
                      "Massive plan this can take ~30 minutes)" if before == 0 else "") + " …")
-                res = self.prices.update(self.client)
+                # Allow for holidays in the weekday-based Massive download window.
+                res = (self.prices.update(self.client, history_days=needed + 18)
+                       if needed else self.prices.update(self.client))
                 note(f"Prices: {res}")
             except px.PriceError as err:
                 note(f"Price update failed: {err}")
@@ -1378,7 +1442,8 @@ class StrategyManager:
             intraday = False
         return cache, info, intraday
 
-    def _run_strategy(self, strat, out, log_path, cache_path, asof, note, finish, spec="1d") -> None:
+    def _run_strategy(self, strat, out, log_path, cache_path, asof, note, finish, spec="1d",
+                      history=None, preview=None) -> None:
         for p in (out, out / "tickers.txt", log_path, out / "meta.json"):
             _chown_nobody(p)
         args = ["run", str(self.scripts_dir / strat["file"]), "--tickers", str(out / "tickers.txt"),
@@ -1397,6 +1462,15 @@ class StrategyManager:
         counts: Dict[str, int] = {}
         sig = out / "signals.csv"
         status_file = out / "ticker_status.csv"
+        if strat.get("builder") and code == 0 and regular_file(sig, out):
+            try:
+                report = builder_rules.filter_files(out, history, asof, strat["builder"]["layers"], read_csv)
+            except (ValueError, csv.Error) as error:
+                sig.unlink(missing_ok=True)
+                return finish("error", error=str(error))
+            if preview is not None:
+                preview.update(report)
+            note(f"Entry rules kept {len(report['matches'])} of {report['total']} signals.")
         _, rows = read_csv(status_file if regular_file(status_file, out) else sig, out)
         for r in rows:
             k = r.get("Status") or "rows"

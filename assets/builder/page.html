@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Strategy Builder · SignalDesk</title>
+$theme
+<style>$style</style>
+</head>
+<body>
+$icons
+<svg class="icons" aria-hidden="true"><defs>
+  <path id="disk" d="M3 3h14l4 4v14H3ZM7 3v6h9V3M7 21v-8h10v8"/>
+  <path id="folder" d="M2 19V4h7l3 3h8v3M2 19l3-9h17l-3 9Z"/>
+  <path id="upload" d="M12 15V2m-5 5 5-5 5 5M3 13v7h18v-7"/>
+  <path id="swap" d="M4 8h16l-4-4m4 12H4l4 4"/>
+  <g id="lock"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></g>
+  <g id="ok"><circle cx="12" cy="12" r="10"/><path d="m7 12 4 4 6-8"/></g>
+</defs></svg>
+<main>
+  <nav>
+    <a href="/strategies"><svg><use href="#back"/></svg>Strategies</a>
+    <span class="slash">/</span><span class="strategy" id="crumb"></span>
+    <a class="push" href="/strategies?tab=history"><svg><use href="#clock"/></svg>History</a>
+    <div class="segment" role="group" aria-label="Color theme">
+      <button data-theme-choice="light" aria-label="Day"><svg><use href="#sun"/></svg></button>
+      <button data-theme-choice="dark" aria-label="Night"><svg><use href="#moon"/></svg></button>
+    </div>
+  </nav>
+  <header>
+    <h1><svg><use href="#stars"/></svg>AI Strategy Builder <small>Draft</small></h1>
+    <div class="actions">
+      <button class="outline" id="backtest"><svg><use href="#trend"/></svg>Backtest</button>
+      <button class="primary" id="save"><svg><use href="#disk"/></svg>Save as new strategy</button>
+    </div>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <div class="modes segment" role="group" aria-label="Starting point">
+    <button data-mode="create"><svg><use href="#stars"/></svg>Create with AI</button>
+    <button data-mode="existing"><svg><use href="#folder"/></svg>Use existing strategy</button>
+    <button data-mode="upload"><svg><use href="#upload"/></svg>Upload Python strategy</button>
+  </div>
+  <div class="columns">
+    <section class="composer">
+      <div id="existing" hidden><label for="base">Base strategy</label> <select id="base"></select></div>
+      <form id="uploadForm" action="/strategies/builder/upload" enctype="multipart/form-data" method="post" hidden>
+        <input type="file" accept=".py" name="file" id="file" hidden>
+        <div class="row">
+          <svg class="python" viewBox="0 0 48 48" aria-hidden="true">
+            <g id="snake" fill="#438bd0" stroke="none"><path d="M12 12V8Q12 2 24 2T36 8V17Q36 23 30 23H18Q10 23 10 32V35H8Q2 35 2 24T8 13H24V11H12Z"/><circle cx="18" cy="7" r="1.8" fill="white"/></g>
+            <g transform="rotate(180 24 24)"><path fill="#ffda4d" stroke="none" d="M12 12V8Q12 2 24 2T36 8V17Q36 23 30 23H18Q10 23 10 32V35H8Q2 35 2 24T8 13H24V11H12Z"/><circle cx="18" cy="7" r="1.8" fill="white" stroke="none"/></g>
+          </svg>
+          <strong id="filename"></strong><span id="uploaded" hidden><svg class="good"><use href="#ok"/></svg> Uploaded</span>
+          <button class="outline push" type="button" id="choose"><svg><use href="#swap"/></svg><span>Choose file</span></button>
+        </div>
+        <p class="hint" id="uploadHint">Choose a .py file up to 1 MB. Uploads are validated and added to Strategies under a unique name.</p>
+      </form>
+      <div id="tools" hidden><button id="code">&lt;/&gt; &nbsp;View code</button> | <button id="explain"><svg><use href="#stars"/></svg>Explain with AI</button></div>
+      <h2 id="promptLabel">Describe your strategy</h2>
+      <div id="editor">
+        <button id="expand" aria-label="Expand instructions"><svg><use href="#expand"/></svg></button>
+        <textarea id="prompt" aria-labelledby="promptLabel" maxlength="2400" rows="4" placeholder="Describe the daily entry conditions you want to apply…"></textarea>
+        <div class="row">
+          <button id="prompts"><svg><use href="#bookmark"/></svg>Saved prompts</button>
+          <button class="push primary" id="update"><svg><use href="#stars"/></svg><span>Update rules</span></button>
+        </div>
+      </div>
+      <h3><svg><use href="#stars"/></svg>AI summary</h3>
+      <p id="summary" aria-live="polite"></p>
+    </section>
+    <section class="rules">
+      <div class="row"><h2>Entry rules</h2>
+        <select class="push" aria-label="Match entry rules" id="match">
+          <option value="all">Match all (AND)</option><option value="any">Match any (OR)</option>
+        </select>
+      </div>
+      <div id="locked" class="row" hidden><svg><use href="#lock"/></svg><strong></strong>
+        <span>Original BUY signal</span><svg class="good push"><use href="#ok"/></svg>Preserved
+      </div>
+      <details id="included" hidden><summary>Included in original signal</summary><div></div></details>
+      <div id="rules"></div>
+      <div class="row bottom"><button id="add">＋ &nbsp; Add rule</button>
+        <select id="scan" class="push" aria-label="Daily close scan" title="Daily close prices for a saved scan">
+          <option value="latest">Daily close</option>
+        </select>
+      </div>
+    </section>
+  </div>
+  <section class="preview">
+    <div class="row">
+      <h2>Signal preview</h2><small id="date">Daily close</small>
+      <div class="tabs push" role="group" aria-label="Signal preview views">
+        <button data-view="steps" aria-pressed="true">Filter breakdown</button>
+        <button data-view="matches">Matching stocks</button>
+        <button data-view="excluded">Excluded</button>
+      </div>
+    </div>
+    <div id="table"></div>
+    <footer><strong id="count" aria-live="polite"></strong>
+      <button id="report" hidden>AI report</button>
+      <button class="push" id="refresh">Run preview</button>
+      <button id="view" hidden>View matching stocks &nbsp; ›</button>
+    </footer>
+  </section>
+  <p class="hint">AI requests send your instructions and rules, selected source for explanations, or preview counts for reports to OpenAI. Review the rules before saving.</p>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle">
+  <div class="row"><h2 id="dialogTitle"></h2><button class="push" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button></div>
+  <div id="content"></div>
+  <form id="saveForm" method="post" action="/strategies/builder/save" hidden>
+    <label>New strategy name <input name="name" id="newName" required maxlength="80" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,79}"></label>
+    <input type="hidden" name="draft" id="draft"><input type="hidden" name="backtest" id="run">
+    <button class="primary" id="submit">Save as new strategy</button>
+  </form>
+</dialog>
+<script id="initial" type="application/json">$state</script>
+<script>$script</script>
+</body>
+</html>

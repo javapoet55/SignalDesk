@@ -61,6 +61,7 @@ import backtests
 import dow_benchmark
 import research_copilot as copilot
 import strategy_analysis
+import strategy_builder
 import strategy_research
 import strategy_research_page
 import finviz_agent as fa  # noqa: E402  same folder; its rules validate presets added on the page
@@ -1503,6 +1504,7 @@ def render_strategies(app: App) -> str:
     out.append("<section class='card slist'><div class='shead'><b>Select Strategies</b>"
                f"<small id='cnt'>{len(chosen)} of {len(strategies)} selected</small>"
                "<span class='sd-buttons'><button type='button' id='find-strategy' aria-label='Find a strategy' title='Find a strategy'>⌕</button>"
+               "<a href='/strategies/builder' class='btn2'>✦ AI Strategy Builder</a>"
                "<button type='button' id='upload-strategy' class='btn2' onclick=\"document.getElementById('upfile').click()\">＋ Upload Strategy</button>"
                "<label class='inline'><input type='checkbox' id='all'> Select All</label></span></div>"
                "<input hidden type='search' id='strategy-search' aria-label='Find a strategy' placeholder='Name, filename or type'>"
@@ -2455,6 +2457,8 @@ def render_archive(app: App) -> str:
 
 def protected_change_label(path: str, raw: bytes, content_type: str) -> Optional[str]:
     labels = {
+        "/strategies/builder/upload": "Import Python strategy without replacing existing strategies",
+        "/strategies/builder/save": "Save a new filtered strategy",
         "/strategies/delete": "Move strategy to recycle bin", "/strategies/upload": "Upload or replace strategy",
         "/strategies/mcap": "Replace market-cap configuration", "/strategies/mcap/delete": "Remove market-cap configuration",
         "/strategies/autoset": "Change automatic strategy settings", "/strategies/auto": "Change automatic strategy settings",
@@ -2469,7 +2473,7 @@ def protected_change_label(path: str, raw: bytes, content_type: str) -> Optional
         "import history", "/journal/delete": "Delete journal trade",
         "/strategies/results/delete": "Delete run history, result files and log",
     }
-    if path in ("/strategies/upload", "/strategies/mcap"):
+    if path in ("/strategies/upload", "/strategies/mcap", "/strategies/builder/upload"):
         files = parse_multipart(content_type, raw)
         filename, _ = files.get("file", (None, b""))
         if not filename:
@@ -2680,7 +2684,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         if ctype.startswith("text/html"):
             policy = self.CSP
-            if urllib.parse.urlsplit(self.path).path in ("/strategies", "/vectorbt"):
+            if urllib.parse.urlsplit(self.path).path in ("/strategies", "/vectorbt", strategy_builder.PATH):
                 policy += "; connect-src 'self'"
             self.send_header("Content-Security-Policy", policy)
         for k, v in (extra or {}).items():
@@ -3108,6 +3112,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._text(503, str(exc))
             if path == strategy_research_page.PATH:
                 return strategy_research_page.page(self, {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()})
+            if path == strategy_builder.PATH:
+                return strategy_builder.page(self, {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()})
             if path == "/strategies/analyze":
                 return strategy_analysis.page(self, urllib.parse.parse_qs(parts.query).get("rid", [""])[0])
             if path == "/strategies/archive":
@@ -3172,7 +3178,7 @@ class Handler(BaseHTTPRequestHandler):
             # This marker also blocks credentials cached by the browser's old Basic login.
             return self._send(303, b"", "text/plain; charset=utf-8",
                               {"Location": "/login?signed_out=1", "Set-Cookie": self._session_cookie("logged-out")})
-        upload_routes = ("/strategies/upload", "/strategies/mcap", "/journal/import")
+        upload_routes = ("/strategies/builder/upload", "/strategies/upload", "/strategies/mcap", "/journal/import")
         form_routes = ("/strategies/research/run", "/strategies/research/ai", "/strategies/analyze", "/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/warm", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
                        "/presets/topn",
                        "/strategies/delete",
@@ -3181,6 +3187,7 @@ class Handler(BaseHTTPRequestHandler):
                        "/strategies/prices/test", "/strategies/prices/test-finviz",
                        "/strategies/go", "/strategies/autoset", "/strategies/schedule/cancel", "/strategies/restore",
                        "/journal/add", "/journal/edit", "/journal/notes", "/journal/delete", "/journal/clear")
+        form_routes += ("/strategies/builder/action", "/strategies/builder/save")
         form_routes += tuple(strategy_settings.ROOT + action for action in strategy_settings.ACTIONS)
         if path not in upload_routes + form_routes:
             return self._text(404, "Not found.")
@@ -3191,7 +3198,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._text(400, "Bad request.")
         limit = (160000 if path in ("/notebook/save", "/vectorbt/run") else 12_000_000 if path in upload_routes
-                 else (65536 if path in ("/notes/save", "/strategies/results/delete") else 16384))
+                 else (65536 if path in ("/strategies/builder/save", "/strategies/builder/action", "/notes/save", "/strategies/results/delete") else 16384))
         if length < 0 or length > limit:
             self.close_connection = True
             return self._text(413, "Request too large.")
@@ -3233,6 +3240,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._html(status,copilot.render(key,hold,facts,reports,message))
 
     def _apply_post(self, path: str, raw: bytes, content_type: Optional[str] = None) -> None:
+        if path.startswith(strategy_builder.PATH + "/"):
+            return strategy_builder.post(self, path, raw, content_type or self.headers.get("Content-Type", ""))
         if path == "/vectorbt/run":
             fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True).items()}
             try:

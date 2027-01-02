@@ -47,6 +47,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import builder_rules  # noqa: E402
 import candle_grid  # noqa: E402
 import macdgen_v5_finviz as v5  # noqa: E402
 
@@ -490,6 +491,7 @@ def replay_daily(a) -> int:
         raise ValueError(
             "Historical replay currently requires a strategy using daily prices only."
         )
+    layers = json.loads(a.entry_rules) if getattr(a, "entry_rules", None) else None
     history = cache["history"]
     symbols = a.symbol.split(",")
     universe = {s for prices in history.values() for s in prices}
@@ -533,6 +535,8 @@ def replay_daily(a) -> int:
         if not isinstance(rows, list):
             raise ValueError("The strategy did not return a signal list.")
         has_status = any("Status" in row for row in rows)
+        allowed = (set(builder_rules.evaluate(past, day, symbols, layers)["matches"])
+                   if layers else set(symbols))
         warming = set()
         for row in rows:
             symbol = str(row.get("Ticker", "")).upper()
@@ -549,7 +553,7 @@ def replay_daily(a) -> int:
                 raise ValueError(
                     f"Strategy could not evaluate {symbol} on {day}: {row.get('Error') or status}"
                 )
-            if not has_status or status in {"BUY", "BUY SIGNAL", "SIGNAL"}:
+            if symbol in allowed and (not has_status or status in builder_rules.BUY):
                 if not buys[symbol] or buys[symbol][-1] != day:
                     buys[symbol].append(day)
                     fired = fired_signals(mod, row)
@@ -580,6 +584,7 @@ def main(argv=None) -> int:
     replay.add_argument("--candle-label")
     replay.add_argument("--candle-days", type=int, choices=range(1, 6), default=1)
     replay.add_argument("--signals")
+    replay.add_argument("--entry-rules")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "replay":

@@ -251,25 +251,25 @@ class PriceStore:
     def trading_days(self) -> List[str]:
         return sorted(d for d, n in self._index().items() if n > 0 and (self.daily_dir / f"{d}.csv.gz").is_file())
 
-    def wanted_days(self, now_utc: dt.datetime) -> List[str]:
+    def wanted_days(self, now_utc: dt.datetime, history_days=0) -> List[str]:
         end = last_completed_session(now_utc)
         days: List[str] = []
         d = end
         # history_days trading days ~ history_days weekdays (holidays just come back empty)
-        while len(days) < self.history_days:
+        while len(days) < max(self.history_days, history_days):
             if d.weekday() < 5:
                 days.append(d.isoformat())
             d -= dt.timedelta(days=1)
         return sorted(days)
 
-    def update(self, client: MassiveClient, now_utc: Optional[dt.datetime] = None) -> Dict[str, object]:
+    def update(self, client: MassiveClient, now_utc: Optional[dt.datetime] = None, *, history_days=0) -> Dict[str, object]:
         """Fetch every wanted day that is not stored yet. Safe to call repeatedly."""
         now_utc = now_utc or dt.datetime.now(dt.timezone.utc)
         if not self._lock.acquire(blocking=False):
             return {"skipped": "another price update is running"}
         try:
             idx = self._index()
-            todo = [d for d in self.wanted_days(now_utc) if d not in idx]
+            todo = [d for d in self.wanted_days(now_utc, history_days) if d not in idx]
             self.status.update(running=True, done=0, total=len(todo), error=None)
             fetched = 0
             for i, day in enumerate(todo, 1):
