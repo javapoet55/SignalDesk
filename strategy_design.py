@@ -57,6 +57,21 @@ CSS = """
 .sd-left .top2 h2,.sd-right h2,.sd-left .shead{margin:0;color:var(--sd-ink);font-size:17px;letter-spacing:-.4px}.sd-left .top2 h2,.sd-right h2{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--sd-line);padding:0 4px 12px}.sd-left .top2 h2{padding:14px 0 12px}
 .sd-left .top2 input,.sd-left .top2 select{box-sizing:border-box;min-width:0;height:34px;padding:5px 10px;color:var(--sd-ink);background:var(--bg);border:1px solid var(--sd-line);border-radius:7px}.sd-left .cpick .row{margin:0}.sd-left .cpick input,.sd-left .cpick select{width:50%}.sd-left .run-filters{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:8px 0 0}.sd-left .chint{margin:0}.sd-left .run-filters legend{font-weight:650}.sd-left .slist{padding:0;overflow:hidden}
 .sd-left .shead{display:flex;align-items:center;gap:12px;padding:12px 18px}.shead .sd-buttons{margin-left:auto;display:flex;gap:14px;align-items:center}.shead .sd-buttons button{padding:4px 10px}.sd-rows{padding:0 15px 12px;overflow:auto}
+#upload-strategy{background:var(--tint);color:var(--sd-mint);border-color:var(--sd-mint)}
+#upload-strategy:hover,#upload-strategy:focus-visible{background:var(--btn);color:var(--btnink)}
+#upload-strategy:focus-visible{outline:2px solid var(--sd-mint);outline-offset:3px}
+@media(max-width:380px){
+  .sd-left .shead .sd-buttons{gap:10px;font-size:13px;flex-wrap:wrap}
+  .sd-left .shead .sd-buttons button{font-size:13px;padding-inline:6px;min-height:36px}
+}
+@media(prefers-reduced-motion:no-preference){
+  #upload-strategy.highlight{animation:strategy-upload-pulse 1.6s ease-out 2}
+  @keyframes strategy-upload-pulse{
+    0%,100%{box-shadow:0 0 0 0 transparent}
+    20%{box-shadow:0 0 0 2px color-mix(in srgb,var(--sd-mint) 55%,transparent)}
+    90%{box-shadow:0 0 0 8px transparent}
+  }
+}
 .sd-rows .srow,.sd-columns{display:grid;grid-template-columns:36px minmax(165px,2.3fr) minmax(70px,1fr) minmax(90px,1fr) minmax(68px,.8fr) minmax(145px,auto);align-items:center;gap:12px;min-width:690px;padding:5px 10px;font-size:14px;border-bottom:1px solid var(--sd-line)}
 .sd-columns{color:var(--sd-muted);font-size:12px;padding-block:8px}.sd-columns span:last-child{text-align:right}.sd-rows .srow .nm{min-width:0}.sd-rows .srow .t1,.sd-rows .srow .t2{display:block;line-height:1.35}.sd-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px}.sd-actions button,.sd-actions a{padding:3px 5px;min-width:0}.sd-rows .sd-actions button{min-height:26px;min-width:25px;padding:3px}.sd-actions svg{width:16px;height:16px}.sd-actions .del{color:var(--down)}
 .sd-right .selbar{position:static!important}.sd-right .when,.schedule-editor .when{display:block;margin:0;padding:0;border:0}

@@ -252,6 +252,17 @@ SCRIPT = r"""
     field.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
   }
   search('#strategy-search','.srow');
+  // Wait for the button to scroll into view on shorter screens.
+  const upload = one('#upload-strategy');
+  if (upload && 'IntersectionObserver' in window) {
+    const reveal = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio < 0.75) return;
+      reveal.disconnect();
+      upload.classList.add('highlight');
+      upload.addEventListener('animationend', () => upload.classList.remove('highlight'), {once:true});
+    }, {threshold:0.75});
+    reveal.observe(upload);
+  }
   one('#find-strategy').onclick = () => {
     const search = one('#strategy-search');
     search.hidden = !search.hidden;

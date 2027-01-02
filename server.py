@@ -1486,7 +1486,7 @@ def render_strategies(app: App) -> str:
     out.append("<section class='card slist'><div class='shead'><b>Select Strategies</b>"
                f"<small id='cnt'>{len(chosen)} of {len(strategies)} selected</small>"
                "<span class='sd-buttons'><button type='button' id='find-strategy' aria-label='Find a strategy' title='Find a strategy'>⌕</button>"
-               "<button type='button' class='btn2' onclick=\"document.getElementById('upfile').click()\">＋ Upload Strategy</button>"
+               "<button type='button' id='upload-strategy' class='btn2' onclick=\"document.getElementById('upfile').click()\">＋ Upload Strategy</button>"
                "<label class='inline'><input type='checkbox' id='all'> Select All</label></span></div>"
                "<input hidden type='search' id='strategy-search' aria-label='Find a strategy' placeholder='Name, filename or type'>"
                "<div class='sd-rows'><div class='sd-columns'><input id='row-all' aria-label='Select all strategy rows' type='checkbox'><span>Strategy Name</span><span>Type</span>"

@@ -6,13 +6,47 @@ from pathlib import Path
 from test_server import LiveServer
 
 try:
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 except ImportError:
     sync_playwright = None
 
 
 @unittest.skipUnless(sync_playwright and os.getenv("PORTAL_BROWSER_TEST"), "optional Chrome suite")
 class PortalWorkspaceTests(unittest.TestCase):
+    def test_upload_highlight_and_file_picker(self):
+        host = LiveServer()
+        self.addCleanup(host.close)
+        url = f"http://127.0.0.1:{host.port}/strategies"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 390, "height": 480}, color_scheme="dark",
+                                    reduced_motion="no-preference")
+            page.goto(url)
+            page.locator("[name=username]").fill("admin")
+            page.locator("[name=password]").fill("pw-123")
+            page.locator("form.login-form button[type=submit]").click()
+            page.goto(url)
+            upload = page.get_by_role("button", name="Upload Strategy")
+            self.assertGreater(upload.bounding_box()["y"], 480)
+            self.assertEqual(upload.evaluate("b => b.getAnimations().length"), 0)
+            upload.scroll_into_view_if_needed()
+            expect(upload).to_have_css("animation-name", "strategy-upload-pulse")
+            self.assertEqual(upload.evaluate("b => getComputedStyle(b).animationIterationCount"), "2")
+            with page.expect_file_chooser() as chooser:
+                upload.click()
+            self.assertEqual(chooser.value.element.get_attribute("id"), "upfile")
+            self.assertEqual(chooser.value.element.get_attribute("accept"), ".py")
+
+            page.set_viewport_size({"width": 1536, "height": 1024})
+            page.emulate_media(reduced_motion="reduce")
+            page.get_by_role("button", name="Day", exact=True).click()
+            page.reload()
+            upload.scroll_into_view_if_needed()
+            self.assertEqual(upload.evaluate("b => getComputedStyle(b).animationName"), "none")
+            self.assertNotEqual(upload.evaluate("b => getComputedStyle(b).borderColor"),
+                                page.locator("#find-strategy").evaluate("b => getComputedStyle(b).borderColor"))
+            browser.close()
+
     def test_navigation_and_unsaved_run_configuration(self):
         host = LiveServer()
         self.addCleanup(host.close)
