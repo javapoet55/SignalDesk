@@ -5,7 +5,7 @@ import strategy_design as design
 
 SECTIONS = (
     ("configure", "Configure & Run"), ("scheduled", "Run Activity"),
-    ("history", "Run History"), ("backtests", "Backtest History"),
+    ("history", "Run History"), ("research", "Research"), ("backtests", "Backtest History"),
     ("versions", "Version History"), ("settings", "Settings"),
 )
 ICONS = {
@@ -27,7 +27,11 @@ def subnav(current="configure"):
         if key == "versions":
             url = "/strategies/archive"
         active = " aria-current='page'" if current == key else ""
-        items.append(f"<a href='{url}' data-workspace-tab='{key}'{active}>{design.icon(key)}{escape(title)}</a>")
+        # Research is a page of its own, so the workspace script must not open it as a panel.
+        panel = f" data-workspace-tab='{key}'"
+        if key == "research":
+            url, panel = "/strategies/research", ""
+        items.append(f"<a href='{url}'{panel}{active}>{design.icon(key)}{escape(title)}</a>")
     return "<nav class='studio-tabs' aria-label='Strategy workspace'>" + "".join(items) + "</nav>"
 
 

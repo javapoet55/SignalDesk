@@ -120,6 +120,49 @@ class IndicatorRequest(BaseModel):
     ] = Field(min_length=1, max_length=indicator_rules.MAX_SYMBOLS)
 
 
+class ResearchTrade(BaseModel):
+    """One BUY signal: the price paid, then [open, high, low, close] for each finished session after it."""
+
+    entry: FiniteFloat = Field(gt=0)
+    bars: list[tuple[FiniteFloat | None, FiniteFloat | None, FiniteFloat | None, FiniteFloat | None]] = Field(max_length=60)
+
+
+class ResearchScenario(BaseModel):
+    hold: int = Field(ge=1, le=60)
+    target: FiniteFloat = Field(gt=0)
+    stop: FiniteFloat | None = Field(default=None, gt=0, lt=100)
+
+
+class ResearchBatch(BaseModel):
+    """Signals pooled from many runs, scored under several exit rules."""
+
+    trades: dict[Annotated[str, Field(pattern=r"^\d{1,5}$")], ResearchTrade] = Field(min_length=1, max_length=5000)
+    scenarios: list[ResearchScenario] = Field(min_length=1, max_length=40)
+    fee_bps: FiniteFloat = Field(default=0, ge=0, le=100)
+
+
+def research_request(data: ResearchBatch, scenario: ResearchScenario):
+    """The saved-buy-list job the engine already runs, holding trades from many signal days.
+
+    Sessions are numbered from each trade's own signal day, so day "3" is a different date for
+    different trades. Only trades whose whole holding period has finished are included: counting a
+    quick stop while its neighbours are still open would make recent signals look worse than they are.
+    """
+    hold = scenario.hold
+    ready = {key: trade for key, trade in data.trades.items() if len(trade.bars) >= hold}
+    if not ready:
+        return None
+    return dict(
+        kind="research", holds=[hold], fee_bps=data.fee_bps, exit_on_target=True,
+        profit_target_pct=scenario.target, stop_loss_pct=scenario.stop,
+        elapsed=[True, True], dates=["0", str(hold)], completed_sessions=hold,
+        target_days=[str(n) for n in range(1, hold + 1)],
+        prices={key: [trade.entry, None] for key, trade in ready.items()},
+        target_bars={key: [dict(zip(("open", "high", "low", "close"), bar)) for bar in trade.bars[:hold]]
+                     for key, trade in ready.items()},
+    )
+
+
 def authorized(authorization: str = Header(default="")):
     if not secrets.compare_digest(
         authorization.encode(), ("Bearer " + os.environ["VBT_SERVICE_TOKEN"]).encode()
@@ -158,6 +201,27 @@ def submit_indicators(data: IndicatorRequest):
     return jobs.submit(uuid4(), request)
 
 
+@app.post("/research", dependencies=[Depends(authorized)], status_code=202)
+def submit_research(data: ResearchBatch):
+    """One job per scenario, in order. A scenario with no finished trades gets null instead of a job."""
+    ids = []
+    for scenario in data.scenarios:
+        request = research_request(data, scenario)
+        ids.append(jobs.submit(uuid4(), request)["id"] if request else None)
+    return {"ids": ids}
+
+
+@app.get("/research", dependencies=[Depends(authorized)])
+def research(ids: str):
+    try:
+        keys = [UUID(part) for part in ids.split(",")]
+    except ValueError:
+        raise HTTPException(400) from None
+    if len(keys) > 40:
+        raise HTTPException(400)
+    return jobs.research(keys)
+
+
 @app.get("/jobs", dependencies=[Depends(authorized)])
 def history():
     with jobs.database() as db:
@@ -167,7 +231,7 @@ def history():
                    CASE WHEN error IS NOT NULL THEN 'Failed' WHEN result IS NULL THEN 'Queued or running'
                         ELSE 'Completed' END, CASE WHEN error IS NULL THEN result END
             FROM (SELECT id, created, request, result, error FROM vbt_research
-                  WHERE request->>'kind' IS DISTINCT FROM 'indicators'
+                  WHERE coalesce(request->>'kind', '') NOT IN ('indicators', 'research')
                   ORDER BY created DESC, id DESC LIMIT 100) recent
             CROSS JOIN LATERAL jsonb_to_record(recent.request) AS cfg(
                 strategy text, symbol text, profit_target_pct float8, exit_on_target boolean,

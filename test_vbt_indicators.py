@@ -303,7 +303,7 @@ class ApiModel(unittest.TestCase):
     def test_history_listing_leaves_indicator_jobs_out(self):
         import inspect
         source = inspect.getsource(self.api.history)
-        self.assertIn("request->>'kind' IS DISTINCT FROM 'indicators'", source)
+        self.assertIn("NOT IN ('indicators', 'research')", source)
         # The per-run lookup matches on 'run'; indicator requests store 'price_run' so they can never match.
         self.assertNotIn("run", self.api.IndicatorRequest.model_fields)
 
