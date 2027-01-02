@@ -2712,6 +2712,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/login"})
         return False
 
+    def _verification_error(self, err: Exception, page: str, status: int) -> None:
+        if isinstance(err, otp.SendLimited):
+            return self._send(429, page.encode(), "text/html; charset=utf-8", {"Retry-After": str(err.retry_after)})
+        self._send(status, page.encode(), "text/html; charset=utf-8")
+
     def _login_post(self) -> None:
         if not self._same_origin():
             return self._text(403, "Forbidden: request did not come from this page.")
@@ -2725,10 +2730,13 @@ class Handler(BaseHTTPRequestHandler):
         form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8", errors="replace"))
         if self._credentials_valid(form.get("username", [""])[0], form.get("password", [""])[0]):
             if otp.enabled():
+                # Repeated sign-ins from this browser resume verification. Only Resend replaces a valid code.
+                if otp.pending(self._session_token("finviz_otp")):
+                    return self._redirect("/verify")
                 try:
-                    token = otp.start(self._session_token("finviz_otp"))
+                    token = otp.start()
                 except otp.OTPError as err:
-                    return self._send(503, render_login(str(err)).encode(), "text/html; charset=utf-8")
+                    return self._verification_error(err, render_login(str(err)), 503)
                 return self._send(303, b"", "text/plain; charset=utf-8",
                                   {"Location": "/verify", "Set-Cookie": self._session_cookie(token, "finviz_otp", otp.TTL)})
             with _SESSION_LOCK:
@@ -2760,7 +2768,7 @@ class Handler(BaseHTTPRequestHandler):
                                   {"Location": "/verify", "Set-Cookie": self._session_cookie(new_token, "finviz_otp", otp.TTL)})
             otp.verify(token, form.get("code", [""])[0])
         except otp.OTPError as err:
-            return self._send(400, render_login(str(err), verify=True).encode(), "text/html; charset=utf-8")
+            return self._verification_error(err, render_login(str(err), verify=True), 400)
         with _SESSION_LOCK:
             _BROWSER_SESSIONS.pop(self._session_token(), None)
         session = self._issue_session()
@@ -2787,7 +2795,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("This request was replaced by a newer change. Start again.")
         except (otp.OTPError, ValueError, OSError) as err:
             active = _CHANGES.get(change.id, session) if change else None
-            return self._send(503, render_change(active, str(err)).encode(), "text/html; charset=utf-8")
+            return self._verification_error(err, render_change(active, str(err)), 503)
         self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/confirm-change?id=" + change.id})
 
     def _change_post(self, path: str) -> None:
@@ -2825,7 +2833,7 @@ class Handler(BaseHTTPRequestHandler):
             active = change if not change.challenge or otp.pending(change.challenge, purpose="change:" + id) else None
             if not active:
                 _CHANGES.take(id, session)
-            return self._send(400, render_change(active, str(err)).encode(), "text/html; charset=utf-8")
+            return self._verification_error(err, render_change(active, str(err)), 400)
         # Consume the exact saved request once. Submitted fields cannot alter its target or payload.
         change = _CHANGES.take(id, session)
         if not change:

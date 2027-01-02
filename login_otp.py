@@ -10,10 +10,12 @@ import ssl
 import threading
 import time
 import urllib.request
+from dataclasses import dataclass
 from email.message import EmailMessage
 
 TTL = 300
 RESEND_WAIT = 30
+MAX_EMAILS_PER_HOUR = 5
 MAX_ATTEMPTS = 5
 _KEY = secrets.token_bytes(32)
 _LOCK = threading.Lock()
@@ -24,6 +26,22 @@ _FAILURES = []
 
 class OTPError(Exception):
     pass
+
+
+class SendLimited(OTPError):
+    def __init__(self, retry_after):
+        self.retry_after = math.ceil(retry_after)
+        minutes, seconds = divmod(self.retry_after, 60)
+        wait = ' '.join(f'{n} {unit}{"s" if n != 1 else ""}'
+                        for n, unit in ((minutes, 'minute'), (seconds, 'second')) if n)
+        super().__init__(f'Please wait {wait} before requesting another code.')
+
+
+@dataclass
+class _Send:
+    scope: str
+    started: float
+    failed: bool = False
 
 
 def enabled():
@@ -91,7 +109,7 @@ def _cleanup(now):
     for token in list(_PENDING):
         if _PENDING[token]['expires'] <= now:
             del _PENDING[token]
-    _SENDS[:] = [t for t in _SENDS if t > now - 3600]
+    _SENDS[:] = [s for s in _SENDS if s.started > now - (RESEND_WAIT if s.failed else 3600)]
     _FAILURES[:] = [t for t in _FAILURES if t > now - 3600]
 
 
@@ -99,21 +117,32 @@ def start(previous='', purpose='login', description='Sign in to Signal desk'):
     """The caller must authenticate the login or session before requesting a code."""
     if not configured():
         raise OTPError('Email verification is not configured. Contact the dashboard owner.')
-    now = time.time()
     token = secrets.token_urlsafe(32)
     code = f'{secrets.randbelow(1000000):06d}'
+    # All change IDs share one allowance, independent of sign-in emails.
+    scope = 'change' if purpose.startswith('change:') else 'login'
     with _LOCK:
+        now = time.time()
         _cleanup(now)
         if len(_FAILURES) >= 10:
             raise OTPError('Too many incorrect codes. Try signing in again in an hour.')
-        if len(_SENDS) >= 5:
-            raise OTPError('Email limit reached. Try signing in again in an hour.')
-        if _SENDS and now - _SENDS[-1] < RESEND_WAIT:
-            remaining = math.ceil(RESEND_WAIT - (now - _SENDS[-1]))
-            unit = 'second' if remaining == 1 else 'seconds'
-            raise OTPError(f'Please wait {remaining} {unit} before requesting another code.')
-        _SENDS.append(now)
-    _email(code, description)
+        recent = [s for s in _SENDS if s.scope == scope]
+        retry_at = recent[-1].started + RESEND_WAIT if recent else now
+        sent = [s for s in recent if not s.failed]
+        if len(sent) >= MAX_EMAILS_PER_HOUR:
+            retry_at = max(retry_at, sent[0].started + 3600)
+        if retry_at > now:
+            raise SendLimited(retry_at - now)
+        # Reserve a slot before network I/O so concurrent requests cannot double send.
+        attempt = _Send(scope, now)
+        _SENDS.append(attempt)
+    try:
+        _email(code, description)
+    except Exception:
+        # A failed delivery retains only the short cooldown. Keep the previous code valid.
+        with _LOCK:
+            attempt.failed = True
+        raise
     with _LOCK:
         _PENDING.pop(previous, None)
         _PENDING[token] = {'digest': _digest(token, code), 'expires': time.time() + TTL,
