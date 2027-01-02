@@ -1,4 +1,5 @@
 """The Research tab: form, results, AI summary and downloads. The numbers come from strategy_research."""
+import calendar
 import datetime as dt
 import os
 import re
@@ -21,6 +22,14 @@ def esc(value):
 def day_text(day, year=False):
     d = dt.date.fromisoformat(day)
     return f"{d:%b} {d.day}" + (f", {d.year}" if year else "")
+
+
+def default_dates(today):
+    """(from, to): yesterday, and the same day three months before it."""
+    end = dt.date.fromisoformat(today) - dt.timedelta(days=1)
+    year, month = (end.year, end.month - 3) if end.month > 3 else (end.year - 1, end.month + 9)
+    start = dt.date(year, month, min(end.day, calendar.monthrange(year, month)[1]))
+    return start.isoformat(), end.isoformat()
 
 
 def tone(value):
@@ -77,8 +86,14 @@ def coverage(record, names):
         notes.append(f"{plural(r['duplicates'], 'repeat signal')} on the same day counted once")
     if r["changed"]:
         notes.append("The code of " + ", ".join(names(n) for n in r["changed"]) + " changed during this range, so its runs mix versions")
-    few = (f"<p class='sr-warn' role='status'>Only {plural(o['n'], 'finished trade')}. That is too few to trust these results.</p>"
-           if o["n"] < sr.FEW_TRADES else "")
+    few = ""
+    if not o["n"] and o["recent"]:
+        hold, oldest = record["settings"]["hold"], min(t["signal_day"] for t in r["trades"] if t["status"] == "recent")
+        few = (f"No trades have finished yet. The oldest BUY signal here is from {day_text(oldest)}, and its {hold}-day holding period ends at the close on "
+               f"{day_text(sr.finish_day(oldest, hold), True)}. Research uses only runs you have already saved, so an earlier from date helps only if you have older runs.")
+    elif o["n"] < sr.FEW_TRADES:
+        few = f"Only {plural(o['n'], 'finished trade')}. That is too few to trust these results."
+    few = few and f"<p class='sr-warn' role='status'>{few}</p>"
     return (f"<p class='sr-note'>{line}</p>" + few
             + (f"<details class='sr-left'><summary>What was left out, and why</summary><ul>{''.join(f'<li>{esc(n)}</li>' for n in notes)}</ul></details>" if notes else ""))
 
@@ -231,24 +246,26 @@ def results(record, names, query, state=None):
 
 def title(record, names):
     s = record["settings"]
-    return f"{names(s['strategy']) if s['strategy'] else 'All strategies'}, {day_text(s['start'])} to {day_text(s['end'], True)}"
+    return f"{names(s['strategy']) if s['strategy'] else 'All strategies'}, {day_text(s['start'], s['start'][:4] != s['end'][:4])} to {day_text(s['end'], True)}"
 
 
-def form(values, options, days, today, names, busy):
+def form(values, options, names, busy):
     choices = "<option value=''>All strategies</option>" + "".join(
         f"<option value='{esc(o)}'{' selected' if o == values.get('strategy') else ''}>{esc(names(o))}</option>" for o in options)
     field = lambda name, label, kind, extra="": f"<label>{label}<input name='{name}' type='{kind}' value='{esc(values.get(name, ''))}'{extra}></label>"
-    first = days[0] if days else today
-    ago = lambda n: max(first, (dt.date.fromisoformat(today) - dt.timedelta(days=n)).isoformat())
-    ranges = "".join(f"<button type='button' data-start='{start}' data-end='{today}'>{label}</button>"
-                     for label, start in (("Last 30 days", ago(30)), ("Last 60 days", ago(60)), ("All runs", first)))
+    try:
+        span = (dt.date.fromisoformat(values["end"]) - dt.date.fromisoformat(values["start"])).days
+    except ValueError:
+        span = ""
     off = " disabled" if busy or not options else ""
     return (f"<form class='sr-form' method='post' action='{PATH}/run'><div><label>Strategy<select name='strategy'>{choices}</select></label>"
             + field("start", "Run date from", "date", " required") + field("end", "Run date to", "date", " required")
             + field("target", "Take profit at (%)", "text", " inputmode='decimal' placeholder='Off'")
             + field("stop", "Stop loss at (%)", "text", " inputmode='decimal' placeholder='Off'")
             + field("hold", "Otherwise sell after (trading days)", "number", f" min='1' max='{sr.MAX_HOLD}' required")
-            + f"<button class='sr-go'{off}>{'Scoring…' if busy else 'Run research'}</button></div><div class='sr-ranges'>{ranges}</div></form>")
+            + f"<button class='sr-go'{off}>{'Scoring…' if busy else 'Run research'}</button></div>"
+            # No name: the dates are what is submitted. This only fills in the from date.
+            f"<div class='sr-days'><label>Number of days before the to date (max {sr.MAX_DAYS})<input id='sr-days' type='number' min='0' max='{sr.MAX_DAYS}' value='{span}'></label></div></form>")
 
 
 def page(host, query, fields=None, error="", status=200):
@@ -272,13 +289,15 @@ def page(host, query, fields=None, error="", status=200):
 
     every = sr.saved_runs(st)
     options = sorted({m["strategy"] for m in every}, key=lambda n: names(n).lower())
-    days = sorted(sr.run_day(m, tz) for m in every)
-    today = app.clock().astimezone(tz).date().isoformat()
-    values = dict(DEFAULTS, start=days[0] if days else today, end=today)
+    start, end = default_dates(app.clock().astimezone(tz).date().isoformat())
+    values = dict(DEFAULTS, start=start, end=end)
     if fields is not None:
         values.update(fields)
     elif record:
         values.update({k: "" if v is None else f"{v:g}" if isinstance(v, float) else v for k, v in record["settings"].items()})
+        if not query.get("id"):
+            # Opening the tab starts from fresh dates. The newest research still shows below, under its own dates.
+            values.update(start=start, end=end)
     enabled = bool(os.environ.get("VBT_SERVICE_URL") and os.environ.get("VBT_SERVICE_TOKEN"))
     if not enabled:
         error = error or "VectorBT PRO is not configured on this service, so research cannot be scored."
@@ -307,7 +326,7 @@ def page(host, query, fields=None, error="", status=200):
                       + server.render_tabs("strategies") + studio.subnav("research") + f"<style>{CSS}</style><div class='sr'>"
                       "<div class='sr-top'><div><h1>Strategy Research</h1><p>See how past BUY signals turned out, across every run in your date range.</p></div>" + downloads + "</div>"
                       + (f"<p class='sr-warn' role='alert'>{esc(error)}</p>" if error else "")
-                      + form(values, options if enabled else [], days, today, names, state == "score") + past + body
+                      + form(values, options if enabled else [], names, state == "score") + past + body
                       + f"</div></main><script>const SR_BUSY={'true' if state else 'false'};{SCRIPT}</script></body></html>")
 
 
@@ -323,7 +342,9 @@ def report(record, names):
 
 SCRIPT = """
 const srForm=document.querySelector('.sr-form');
-srForm.querySelectorAll('[data-start]').forEach(b=>b.onclick=()=>{srForm.start.value=b.dataset.start;srForm.end.value=b.dataset.end});
+const srDays=document.getElementById('sr-days'),srStart=srForm.elements.start,srEnd=srForm.elements.end;
+srDays.oninput=()=>{const n=srDays.valueAsNumber;if(Number.isInteger(n)&&srDays.checkValidity()&&srEnd.value)srStart.valueAsNumber=srEnd.valueAsNumber-n*864e5};
+srStart.oninput=srEnd.oninput=()=>{if(srStart.value&&srEnd.value)srDays.value=Math.round((srEnd.valueAsNumber-srStart.valueAsNumber)/864e5)};
 document.querySelectorAll('.sr form').forEach(f=>f.addEventListener('submit',()=>setTimeout(()=>f.querySelectorAll('button').forEach(b=>b.disabled=true))));
 if(SR_BUSY)setTimeout(()=>location.reload(),3000);
 """
@@ -343,7 +364,7 @@ html[data-theme=dark] .sr{--good:#70e8ba;--poor:#e39a5b;--gain:#80e0c4;--loss:#f
 .sr :is(button,.sr-downloads a,footer nav>*){display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:7px 14px;border:1px solid var(--stroke);border-radius:7px;background:var(--sbg);color:var(--stext);font:600 13px system-ui,sans-serif;text-decoration:none;cursor:pointer}
 .sr button.sr-go{background:var(--signal);border-color:var(--signal);color:var(--surface)}.sr button:disabled{opacity:.5;cursor:default}
 .sr-form,.sr-panel,.sr-card{background:var(--surface);border:1px solid var(--stroke);border-radius:12px;padding:16px 18px;min-width:0}
-.sr-form{display:grid;gap:12px}.sr-form>div:first-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:12px;align-items:end}.sr-ranges{display:flex;flex-wrap:wrap;gap:8px}
+.sr-form{display:grid;gap:12px}.sr-form>div:first-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:12px;align-items:end}.sr-days{max-width:280px}
 .sr label{display:grid;gap:5px;font-size:12px;color:var(--sub);min-width:0}.sr label :is(input,select){height:40px;width:100%;min-width:0;padding:6px 10px;border:1px solid var(--stroke);border-radius:7px;background:var(--sbg);color:var(--stext);font:14px system-ui,sans-serif}
 .sr :is(a,button,input,select,summary):focus-visible{outline:2px solid var(--signal);outline-offset:2px}
 .sr .sr-warn{border:1px solid var(--poor);border-radius:8px;background:color-mix(in srgb,var(--poor) 12%,var(--surface));color:var(--stext);padding:10px 14px}
