@@ -36,6 +36,9 @@ class CountInsideTheFilterBox(unittest.TestCase):
                                                 ("CCC", "50", "3B", "9M")])
         add_scan(reports, "2099-01-01_130000", [("M%d" % i, str(i), "500M", "2M") for i in range(1, 11)],
                  market=True)
+        add_scan(reports, "2099-01-01_110000", [("BIG", "5", "500M", "210543.12"), ("MID", "5", "500M", "1000.00"),
+                                                ("LOW", "5", "500M", "999.99")])
+        add_scan(reports, "2099-01-01_100000", [("OLD", "5", "500M", ""), ("OLE", "5", "500M", "")])
         url = f"http://127.0.0.1:{host.port}/strategies"
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome")
@@ -60,6 +63,27 @@ class CountInsideTheFilterBox(unittest.TestCase):
             page.locator(".run-filters [name=cap_min]").fill("1000")
             expect(line).to_have_text("1 of 3 tickers qualify")
             page.locator(".run-filters [name=cap_min]").fill("")
+
+            # FinViz's own format: a bare average volume is in thousands of shares.
+            volume = page.locator(".run-filters [name=vol_min]")
+            source.select_option("2099-01-01_110000")
+            price.fill("")
+            volume.fill("1000000")
+            expect(line).to_have_text("2 of 3 tickers qualify")
+            source.select_option("2099-01-01_100000")
+            expect(line).to_contain_text("2 of 2 tickers qualify. A filter was ignored")
+            volume.fill("")
+
+            # With Massive prices the same filter reads Massive's stored share volumes.
+            st = host.app.strategies
+            st.price_source = "massive"
+            st.prices._write_day("2098-12-31", [dict(T=t, o=5, h=5, l=5, c=5, v=v) for t, v in
+                                                (("OLD", 2e6), ("OLE", 10))])
+            st.prices._save_index({"2098-12-31": 2})
+            volume.fill("1000000")
+            expect(line).to_have_text("1 of 2 tickers qualify. Average volume: Massive, last 63 trading days.")
+            volume.fill("")
+            price.fill("1")
 
             # Sources that build their list later use the newest scan of the same kind.
             source.select_option("fresh")

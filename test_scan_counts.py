@@ -89,6 +89,17 @@ class QualifiedCounts(unittest.TestCase):
     def test_a_blank_bound_means_no_filter(self):
         self.assertEqual(sm.universe_filters({"price_min": "", "cap_min": "  "}), {})
 
+    def test_finviz_average_volume_is_in_thousands_of_shares(self):
+        """Read as single shares, a 1,000,000 minimum excluded all 5,549 US stocks."""
+        (self.scan / "top_gainers.csv").write_text(
+            "ticker,price,market_cap,avg_volume\n"
+            "AAA,5,500,210543.12\nBBB,5,500,1000.00\nCCC,5,500,999.99\nDDD,5,500,\"1,250.50\"\n")
+        self.assertEqual(sm.filter_scan_tickers(self.scan, TICKERS, {"vol_min": 1_000_000.0}),
+                         ["AAA", "BBB", "DDD"])
+        self.assertEqual(sm.filter_scan_tickers(self.scan, TICKERS, {"vol_min": 100_000_000.0}), ["AAA"])
+        # Price and market cap keep their own units.
+        self.assertEqual(sm.count_matching_tickers(self.scan, TICKERS, {"price_max": 5.0, "cap_max": 500.0}), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

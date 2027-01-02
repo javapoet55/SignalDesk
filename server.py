@@ -1797,7 +1797,9 @@ upd();if(__BUSY__)setTimeout(function(){if(!dirty)location.reload()},10000);
   var c=last[sel.value];
   if(!c){line.textContent="No saved scan to count for this source yet.";return;}
   line.textContent=(c.estimate?"About ":"")+c.pass.toLocaleString()+" of "+c.total.toLocaleString()
-   +" tickers qualify"+(c.estimate?" (based on the "+c.estimate+" scan; the run builds a new list)":"");
+   +" tickers qualify"+(c.estimate?" (based on the "+c.estimate+" scan; the run builds a new list)":"")
+   +(c.ignored?". A filter was ignored because this scan did not record that value; choose a newer scan.":"")
+   +(c.volume?". "+c.volume:"");
  }
  boxes.forEach(function(i){i.addEventListener("input",function(){
   clearTimeout(timer);timer=setTimeout(refresh,400);});});
@@ -2884,10 +2886,23 @@ class Handler(BaseHTTPRequestHandler):
             # counts would report that everything passes when the run itself would be refused.
             return self._send(200, json.dumps({"error": str(err)}).encode(), "application/json; charset=utf-8")
         counts: Dict[str, dict] = {}
+        volumes: Dict[str, Optional[dict]] = {}  # scan day -> averages, shared by that day's scans
 
         def count(run: RunInfo) -> Optional[dict]:
-            n = sm.count_matching_tickers(s.reports_dir / run.stamp, run.tickers, filters)
-            return None if n is None else {"total": len(run.tickers), "pass": n}
+            notes: List[str] = []
+            day = run.stamp[:10]
+            if day not in volumes:
+                volumes[day] = self.app.strategies.filter_volumes(day, filters)
+            n = sm.count_matching_tickers(s.reports_dir / run.stamp, run.tickers, filters, notes.append,
+                                          volumes[day])
+            if n is None:
+                return None
+            out = {"total": len(run.tickers), "pass": n}
+            if any("filter was skipped" in t for t in notes):
+                out["ignored"] = True  # the scan lacks a value this filter needs, as a run would note
+            if volumes[day]:
+                out["volume"] = f"Average volume: Massive, last {sm.px.AVG_VOLUME_SESSIONS} trading days."
+            return out
 
         every = [r for r in list_runs(s) if r.tickers is not None]  # newest first
         for run in every[:30]:

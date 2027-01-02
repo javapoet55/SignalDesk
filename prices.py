@@ -216,6 +216,10 @@ def market_is_open(now_utc: dt.datetime) -> bool:
     return et.weekday() < 5 and (dt.time(9, 30) <= et.time() < dt.time(16, 0))
 
 
+# Sessions in the average-volume filter: about three months, the same span FinViz uses.
+AVG_VOLUME_SESSIONS = 63
+
+
 class PriceStore:
     def __init__(self, root: Path, history_days: int = 150, log: Callable[[str], None] = lambda m: None):
         self.root = root
@@ -224,6 +228,9 @@ class PriceStore:
         self.history_days = max(40, history_days)
         self.log = log
         self._lock = threading.Lock()
+        self._vol_lock = threading.Lock()
+        self._vol_index: Dict[str, int] = {}   # symbol -> column in the cached volume rows
+        self._vol_rows: Dict[str, tuple] = {}  # day -> (file mtime, volumes)
         self.status: Dict[str, object] = {"running": False, "done": 0, "total": 0, "error": None,
                                           "finished_utc": None}
         self.daily_dir.mkdir(parents=True, exist_ok=True)
@@ -311,6 +318,50 @@ class PriceStore:
                     out[r["ticker"]] = {"o": float(r["o"]), "h": float(r["h"]), "l": float(r["l"]),
                                         "c": float(r["c"]), "v": float(r["v"] or 0)}
         return out
+
+    def _volume_row(self, day: str):
+        """One session's volumes as an array aligned to self._vol_index (call under _vol_lock)."""
+        import numpy as np
+        path = self.daily_dir / f"{day}.csv.gz"
+        stamp = path.stat().st_mtime_ns
+        held = self._vol_rows.get(day)
+        if held and held[0] == stamp:
+            return held[1]
+        found = {}
+        with gzip.open(path, "rt", encoding="utf-8", newline="") as fh:
+            rows = csv.reader(fh)
+            col = next(rows).index("v")
+            for r in rows:
+                found[self._vol_index.setdefault(r[0], len(self._vol_index))] = float(r[col] or 0)
+        row = np.full(len(self._vol_index), np.nan)
+        row[list(found)] = list(found.values())
+        self._vol_rows[day] = (stamp, row)
+        return row
+
+    def average_volumes(self, asof: str, sessions: int = AVG_VOLUME_SESSIONS) -> Dict[str, float]:
+        """{Massive symbol: average shares a day} over the last `sessions` stored days up to asof.
+
+        A day on which a stock did not trade counts as zero, but days before its first bar in the
+        window do not, so a recent listing is averaged over the time it has existed. Empty when
+        nothing is stored that early.
+        """
+        import numpy as np
+        days = [d for d in self.trading_days() if d <= asof][-sessions:]
+        if not days:
+            return {}
+        with self._vol_lock:
+            rows = [self._volume_row(d) for d in days]
+            symbols = list(self._vol_index)
+            for old in sorted(self._vol_rows)[:-200]:
+                del self._vol_rows[old]
+        table = np.full((len(rows), len(symbols)), np.nan)
+        for i, row in enumerate(rows):
+            table[i, :len(row)] = row
+        traded = ~np.isnan(table)
+        seen = traded.any(axis=0)
+        span = len(rows) - traded.argmax(axis=0)
+        mean = np.nansum(table, axis=0) / span
+        return {s: float(m) for s, m, ok in zip(symbols, mean, seen) if ok}
 
     def bars_by_symbol(self, symbols: Iterable[str], days: Iterable[str]) -> Dict[str, Dict[str, dict]]:
         """{symbol: {day: bar}} for the given days -- the transpose of this day-major store.
