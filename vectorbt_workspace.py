@@ -856,12 +856,12 @@ def page(host, query, fields=None, error=""):
                     backtests.custom_strategies(st) if rid == "custom" else (), choices)
     html = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>VectorBT PRO Backtesting · Finviz Agent</title>"
+        "<title>Strategy Backtesting · Finviz Agent</title>"
         + server._THEME_INIT
         + f"<style>{server._CSS}{server._JOURNAL_DESIGN_CSS}</style></head><body class='journal-app vb-app'><main>"
         + server.render_tabs("vectorbt")
         + f"<style>{CSS}</style>"
-        f"<div class='vb-content'><section class='vb-dashboard'><header class='vb-heading'>{icon('backtests')}<div><h1>VectorBT PRO Backtesting</h1>"
+        f"<div class='vb-content'><section class='vb-dashboard'><header class='vb-heading'>{icon('backtests')}<div><h1>Strategy Backtesting</h1>"
         "<p>Run and analyze historical backtests for your trading strategies using VectorBT PRO.</p></div>"
         f"<div class='vb-heading-tools'><a class='vb-history-link' href='/vectorbt/indicators'>{icon('history')} Indicators</a>"
         f"<a class='vb-history-link' href='/strategies/backtests'>{icon('scheduled')} Backtest history</a>"

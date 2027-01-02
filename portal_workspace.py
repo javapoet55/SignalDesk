@@ -67,10 +67,6 @@ def shell(tabs, active, controls):
                      "<svg class='studio-chevron' viewBox='0 0 24 24' aria-hidden='true'><path d='m9 5 7 7-7 7'/></svg>"
                      "</summary><div class='studio-children'>" + "".join(items) + "</div></details>")
     heading = escape(title)
-    if active == "vectorbt":
-        heading = ("<svg role='img' aria-label='VectorBT PRO' viewBox='0 0 133 26' width='133' height='26'>"
-                   "<text x='0' y='20' fill='currentColor' font-family='system-ui,sans-serif' font-size='20' "
-                   "font-weight='700'>VectorBT<tspan fill='var(--signal)'> PRO</tspan></text></svg>")
     styles = CSS + (design.CSS if active == "strategies" else "")
     return ("<style>" + styles + "</style><aside class='studio-rail' id='studio-rail'>"
             "<a href='/' class='studio-brand'><i aria-hidden='true'><span></span><span></span><span></span></i>Finviz Agent</a>"

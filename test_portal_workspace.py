@@ -29,7 +29,7 @@ class PortalWorkspaceTests(unittest.TestCase):
             page.locator("form.login-form button[type=submit]").click()
             destinations = (("Research", "Scans", "/"), ("Research", "Latest report", "/latest/report.html"),
                             ("Research", "TradingView", "/tradingview"), ("Strategies", "Strategy Library", "/strategies"),
-                            ("Strategies", "VectorBT PRO", "/vectorbt"), ("Trading", "Paper Trading", "/paper"),
+                            ("Strategies", "Strategy Backtesting", "/vectorbt"), ("Trading", "Paper Trading", "/paper"),
                             ("Trading", "Journal", "/journal"), ("Notes", "Trading Notes", "/notes"),
                             ("Notes", "General Notes", "/notebook"))
             for width in (1536, 1024, 390):
@@ -188,7 +188,7 @@ class PortalWorkspaceTests(unittest.TestCase):
                 page.goto(base + "/")
                 rail = page.locator("#studio-rail")
                 expected = rail.locator("nav a").all_text_contents()
-                for label, module_tabs in (("Strategy Library", "Strategy workspace"), ("VectorBT PRO", None), ("Paper Trading", "Paper trading")):
+                for label, module_tabs in (("Strategy Library", "Strategy workspace"), ("Strategy Backtesting", None), ("Paper Trading", "Paper trading")):
                     if width < 761:
                         page.get_by_role("button", name="Menu").click()
                     target = rail.get_by_role("link", name=label, exact=True, include_hidden=True)

@@ -765,7 +765,7 @@ def _keep_options(current: str, top_n: int) -> str:
                    f"{html.escape(t)}</option>" for v, t in opts)
 
 
-TABS = (("scans", "/", "Scans"), ("strategies", "/strategies", "Strategies"), ("vectorbt", "/vectorbt", "VectorBT PRO"), ("journal", "/journal", "Journal"),
+TABS = (("scans", "/", "Scans"), ("strategies", "/strategies", "Strategies"), ("vectorbt", "/vectorbt", "Strategy Backtesting"), ("journal", "/journal", "Journal"),
         ("report", "/latest/report.html", "Latest report"))
 TABS = TABS + (("paper", "/paper", "Paper Trading"), ("notes", "/notes", "Trading Notes"), ("tradingview", "/tradingview", "TradingView"), ("notebook", "/notebook", "Notes"))
 
@@ -1565,7 +1565,7 @@ def render_strategies(app: App) -> str:
         out.append("<p class='muted'>No upcoming time schedules.</p>")
     out.append(f"</section><section class='card'><h2>{design.icon('chain')} Quick Links</h2>"
                "<a class='sd-item' href='/strategies/archive'>Recycle bin &amp; version history &nbsp; →</a>"
-               "<a class='sd-item' href='/vectorbt'>VectorBT PRO Backtesting &nbsp; →</a></section></aside>")
+               "<a class='sd-item' href='/vectorbt'>Strategy Backtesting &nbsp; →</a></section></aside>")
     out.append("<div class='under' data-panel='scheduled'>"
                "<label><input type='checkbox' name='auto' id='auto'"
                + (" checked" if auto["names"] else "") + "> Run selected strategies after each new scan</label>"
@@ -3090,7 +3090,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Backtest history</title>"
                                   + _THEME_INIT + f"<style>{_CSS}{_JOURNAL_DESIGN_CSS}</style></head><body class='journal-app'><main>"
                                   + render_tabs("vectorbt") + "<h1>Backtest history</h1>"
-                                  "<p><a href='/vectorbt'>Open VectorBT PRO workspace</a> · Historical simulations · <a href='/strategies?tab=history'>Choose a strategy run to backtest</a></p>"
+                                  "<p><a href='/vectorbt'>Open Strategy Backtesting</a> · Historical simulations · <a href='/strategies?tab=history'>Choose a strategy run to backtest</a></p>"
                                   "<div class='card wrap'>" + (message or vb_workspace.history_table(jobs)) + "</div></main></body></html>")
             research = re.fullmatch(r"/strategies/backtests/([0-9a-f-]{36})/copilot", path)
             if research and os.environ.get("VBT_SERVICE_URL") and os.environ.get("VBT_SERVICE_TOKEN"):
