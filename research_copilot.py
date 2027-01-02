@@ -170,7 +170,7 @@ def _request(instructions, content, schema=None):
         raise ValueError(
             "OpenAI is not configured on this service. The evidence report is available below."
         )
-    model = os.getenv("RESEARCH_OPENAI_MODEL") or "gpt-4.1-mini"
+    model = os.getenv("RESEARCH_OPENAI_MODEL") or "gpt-6.2-astra"
     tokens, seconds = _limits(model)
     payload = {
         "model": model,

@@ -1,0 +1,108 @@
+main {width:min(94%,1450px);font-size:clamp(1rem,1.22vw,1.15rem);line-height:1.36}
+svg {overflow:visible}
+:root[data-theme=dark] {--bg:#101114;--card:#191a1e;--surface:#222329;--edge:#575b64;--line:#3f424c;--action:#b4a7ff;--accent:#c1b4ff;--green:#98f4c4}
+nav {padding:.38rem 0;border-color:var(--edge)}
+header {margin:1.05rem 0}
+h2 {font-size:1.32em}
+h3 {display:flex;align-items:center;gap:.66em;color:var(--accent);margin:.36rem 0 .16rem;font-size:1.04em}
+button.primary,.outline,.modes button {padding:.44rem 1rem;font-weight:650}
+button.primary:hover:enabled,.segment button[aria-pressed=true]:hover {background:var(--action);filter:brightness(1.07)}
+small,.outline,select,input,section,dialog {border:1.5px solid var(--edge);border-radius:8px}
+small {padding:.16rem .66rem;font-size:.88rem;font-weight:500;letter-spacing:0;white-space:nowrap}
+h1 small {font-size:1rem}
+input,select,textarea {min-width:0;padding:.25rem .68rem;color:inherit;background:var(--bg);font:inherit}
+.modes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--card);border-width:1.5px;margin-bottom:1.05rem}
+.modes button {font-size:1.07em;gap:.85rem;white-space:normal}
+.modes button+button[aria-pressed=false] {box-shadow:-1px 0 var(--edge)}
+.row,footer {display:flex;align-items:center;gap:.84rem;flex-wrap:wrap}
+.columns {display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);gap:.85rem}
+section,dialog {background:var(--card);padding:.76rem 1rem;border-radius:11px;min-width:0}
+#filename {font:700 1.29em ui-monospace,monospace;overflow-wrap:anywhere}
+#uploaded,.good {vertical-align:middle}
+.good {color:var(--green)}
+.python {width:2.65em;height:2.65em}
+#tools {border-bottom:1px solid var(--line);margin-bottom:.3rem;color:var(--edge)}
+#tools button,#add,footer button,#locked svg:first-child {color:var(--accent);font-weight:650}
+#tools button {font-size:.94em}
+#existing select {max-width:100%}
+#editor {border:2px solid var(--action);border-radius:12px;position:relative;padding:.36rem .78rem .55rem;margin-top:.45rem;box-shadow:0 0 12px #9072fd18}
+#editor.expanded {position:fixed;inset:8%;background:var(--card);z-index:2;box-shadow:0 0 0 100vmax #000b}
+#expand {position:absolute;right:.25rem;top:.2rem}
+#prompt {display:block;width:100%;padding:.15rem 1.7rem .15rem .45rem;background:none;resize:vertical;border:0;outline:none;min-height:6em}
+#editor:focus-within {box-shadow:0 0 0 3px #978af84d}
+.expanded #prompt {height:calc(100% - 4rem)}
+#editor .row {gap:.1rem}
+#promptLabel,#summary,h3 {padding-inline:.35rem}
+#summary {overflow-wrap:anywhere}
+#locked {background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:9px;padding:.43rem .75rem;margin-top:.55rem;gap:.62em}
+#locked strong {margin-right:auto;overflow-wrap:anywhere}
+.rules {display:flex;flex-direction:column}
+.rule {display:grid;grid-template-columns:1.05fr .8fr 1.25fr 2rem;align-items:center;gap:.7rem;border-bottom:1px solid var(--line);padding:.22rem 0}
+.rule>button:first-child {text-align:left;white-space:normal;justify-content:start;overflow-wrap:anywhere}
+.rule button {padding:.24rem .48rem}
+.rule>div {display:flex;gap:.38rem;align-items:center;min-width:0}
+.rule input {width:100%;appearance:textfield}
+.rule>div button {width:100%;justify-content:start;border:1.5px solid var(--edge);background:var(--bg)}
+#content label[hidden] {display:none!important}
+.rule input::-webkit-inner-spin-button {appearance:none}
+.rule select,.rule input {padding:.2rem .58rem}
+.bottom {margin-top:auto;padding-top:.72rem}
+#scan {max-width:62%}
+.preview {margin-top:.88rem;padding-block:0;overflow:hidden}
+.tabs {display:flex;gap:.6rem;flex-wrap:wrap}
+.tabs button {border-bottom:3px solid transparent;border-radius:0;padding:.58em .38em}
+.tabs button[aria-pressed=true] {border-color:var(--action);font-weight:700}
+#table {margin:0 -1rem;padding:0 1rem;border-block:1px solid var(--edge);max-height:25rem;overflow:auto}
+table {width:100%;border-collapse:collapse}
+td,th {text-align:left;font-weight:500;padding:.34rem .7rem;border-bottom:1px solid var(--line)}
+th {background:var(--surface);position:sticky;top:0}
+.bars td:nth-child(2) {width:46%}
+.bars :is(td,th):nth-child(n+3) {text-align:right;font-variant-numeric:tabular-nums}
+.bars td:nth-child(3),tbody tr:first-child {font-weight:700}
+.track,.track div {height:.72em;border-radius:1rem;background:var(--line)}
+.track div {background:var(--green)}
+.hint,.empty {font-size:.88em;color:var(--soft);margin:.75rem 0}
+.empty {padding:1.8rem .8rem;text-align:center}
+footer {gap:.45rem;min-height:3.1rem}
+#notice {padding:.76rem;background:var(--surface);border-radius:8px;margin-bottom:1rem;overflow-wrap:anywhere}
+#notice.error {color:var(--warn)}
+dialog {width:min(94vw,46rem);color:inherit;padding:1.4rem}
+dialog::backdrop {background:#0009}
+#content {white-space:pre-wrap;overflow-wrap:anywhere;margin:1rem 0}
+#content button {display:flex;text-align:left;white-space:normal;margin:.5rem 0}
+#content label,#saveForm label {display:grid;gap:.4rem;margin:1rem 0}
+pre {white-space:pre-wrap;font-size:.9rem}
+@media(max-width:1120px){
+  .columns {grid-template-columns:1fr}
+  .modes button {font-size:1em;padding:.55rem}
+  .preview .row {padding-top:.6rem}
+}
+@media(max-width:740px){
+  main {width:95%}
+  nav,.row,.actions {gap:.4rem}
+  nav .strategy,.slash,nav a.push svg,.modes svg,h1 small {display:none}
+  nav a,.actions button {padding:.48rem;font-size:.9em}
+  .modes button {padding:.4rem .15rem;font-size:.85em;line-height:1.2}
+  section {padding:.7rem}
+  .columns {display:block}
+  .rules {margin-top:.75rem}
+  .rule {grid-template-columns:minmax(0,1fr) minmax(0,1fr) 2rem;gap:.28rem;padding:.46rem 0}
+  .rule>button:first-child {grid-column:1/3}
+  .rule>button:last-child {grid-area:1/3}
+  .rule>div {grid-column:2/4}
+  #locked {font-size:.86em}
+  .tabs {width:100%;gap:.25rem}
+  .tabs button {font-size:.8em;white-space:normal;flex:1}
+  #table {margin:0 -.7rem;padding:0 .4rem;font-size:.85em}
+  td,th {padding:.4rem .28rem}
+  .bars td:nth-child(2) {width:24%}
+  footer strong {width:100%;padding-top:.48rem}
+  footer button {font-size:.88em;white-space:normal}
+  #editor {padding:.35rem}
+  #editor button {padding:.48rem;font-size:.91em}
+  #prompt {min-height:9em}
+}
+
+#included {margin:.6rem 0;color:var(--soft);font-size:.9em}
+#included summary {cursor:pointer;color:var(--accent)}
+#included p {margin-top:.35rem}

@@ -58,6 +58,8 @@ CSS = """
 .sd-left .top2 h2,.sd-right h2,.sd-left .shead{margin:0;color:var(--sd-ink);font-size:17px;letter-spacing:-.4px}.sd-left .top2 h2,.sd-right h2{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--sd-line);padding:0 4px 12px}.sd-left .top2 h2{padding:14px 0 12px}
 .sd-left .top2 input,.sd-left .top2 select{box-sizing:border-box;min-width:0;height:34px;padding:5px 10px;color:var(--sd-ink);background:var(--bg);border:1px solid var(--sd-line);border-radius:7px}.sd-left .cpick .row{margin:0}.sd-left .cpick input,.sd-left .cpick select{width:50%}.sd-left .run-filters{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:8px 0 0}.sd-left .chint{margin:0}.sd-left .run-filters legend{font-weight:650}.sd-left .slist{padding:0;overflow:hidden}
 .sd-left .shead{display:flex;align-items:center;gap:12px;padding:12px 18px}.shead .sd-buttons{margin-left:auto;display:flex;gap:14px;align-items:center}.shead .sd-buttons button{padding:4px 10px}.sd-rows{padding:0 15px 12px;overflow:auto}
+.sd-left .slist .shead,.sd-left .slist .sd-buttons{flex-wrap:wrap}
+.sd-left .slist .sd-buttons a.btn2{padding:4px 10px;text-decoration:none;font-size:14px}
 #upload-strategy{background:var(--tint);color:var(--sd-mint);border-color:var(--sd-mint)}
 #upload-strategy:hover,#upload-strategy:focus-visible{background:var(--btn);color:var(--btnink)}
 #upload-strategy:focus-visible{outline:2px solid var(--sd-mint);outline-offset:3px}

@@ -3,7 +3,7 @@
 import datetime as dt
 import json
 import math
-import hashlib
+import builder_rules
 from itertools import groupby
 import tempfile
 import threading
@@ -225,7 +225,12 @@ def replay(st, meta, cache, symbol, sessions, candle_days=1, triggers=None):
             work = Path(temp)
             # Freeze the exact current strategy for the entire replay.
             source = (st.scripts_dir / strategy["file"]).read_bytes()
-            version = hashlib.sha256(source).hexdigest()[:12]
+            builder = strategy.get("builder")
+            version = builder_rules.version(source, builder)
+            if builder and candle_days != 1:
+                raise ValueError("AI Strategy Builder rules require daily candles.")
+            if builder and version != strategy.get("sha256"):
+                raise ValueError("The strategy changed. Reload before replaying.")
             script = work / "strategy.py"
             script.write_bytes(source)
             script.chmod(0o644)
@@ -248,6 +253,8 @@ def replay(st, meta, cache, symbol, sessions, candle_days=1, triggers=None):
                 "--output",
                 str(output),
             ]
+            if builder:
+                args += ["--entry-rules", json.dumps(builder["layers"])]
             if strategy.get("candles"):
                 args += ["--candle-label", sm.candles_label(f"{candle_days}d")]
             if candle_days > 1:

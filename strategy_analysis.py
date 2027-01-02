@@ -244,7 +244,8 @@ def page(handler, rid, message=''):
     body = template.substitute(
         theme=server._THEME_INIT,
         refresh='<meta http-equiv="refresh" content="5">' if running else '',
-        style=(ASSETS / 'page.css').read_text(encoding='utf-8'),
+        icons=(ASSETS / 'icons.svg').read_text(encoding='utf-8'),
+        style=(ASSETS / 'shared.css').read_text() + (ASSETS / 'page.css').read_text(encoding='utf-8'),
         script=(ASSETS / 'page.js').read_text(encoding='utf-8'),
         rid=quote(rid), strategy=html.escape(str(meta.get('strategy', ''))),
         count=f"{len(dates)} BUY signal{'s' if len(dates) != 1 else ''}",
