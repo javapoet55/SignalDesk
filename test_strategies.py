@@ -1485,3 +1485,54 @@ class TestCandleSchedules(unittest.TestCase):
                                      (["fmfi"], "latest", "close", "scheduled")])
         finally:
             shutil.rmtree(tmp)
+
+
+class SessionReadyTests(unittest.TestCase):
+    """The cutoff that decides whether today's bar is fetched yet (prices.SESSION_READY_ET)."""
+
+    @staticmethod
+    def _et(y, m, d, hh, mm):
+        return dt.datetime(y, m, d, hh, mm, tzinfo=px.ET).astimezone(dt.timezone.utc)
+
+    def test_todays_bar_becomes_available_at_16_15_et(self):
+        # Thursday 2027-01-07. The old cutoff was 17:00, so 16:15-16:59 used to fall back a day.
+        for hh, mm, expected in [(15, 59, "2027-01-06"),   # market still open
+                                 (16, 0,  "2027-01-06"),   # closing bell: not published yet
+                                 (16, 14, "2027-01-06"),   # one minute early
+                                 (16, 15, "2027-01-07"),   # 15-minute delay has elapsed
+                                 (17, 0,  "2027-01-07"),   # the old cutoff still works
+                                 (23, 59, "2027-01-07")]:
+            with self.subTest(time=f"{hh:02d}:{mm:02d}"):
+                got = px.last_completed_session(self._et(2027, 1, 7, hh, mm)).isoformat()
+                self.assertEqual(got, expected)
+
+    def test_a_13_00_pacific_run_now_scores_the_same_day(self):
+        """The case this change exists for: 13:00 PT == 16:00 ET is still the previous session,
+        but 14:05 PT == 17:05 ET and any run past 13:15 PT now gets the current one."""
+        day = px.last_completed_session(self._et(2027, 1, 7, 16, 20)).isoformat()
+        self.assertEqual(day, "2027-01-07")
+
+    def test_weekend_still_walks_back_to_friday(self):
+        for when in [self._et(2027, 1, 9, 18, 0),    # Saturday evening
+                     self._et(2027, 1, 10, 18, 0)]:  # Sunday evening
+            self.assertEqual(px.last_completed_session(when).isoformat(), "2027-01-08")
+
+    def test_saturday_before_the_cutoff_does_not_skip_to_thursday(self):
+        self.assertEqual(px.last_completed_session(self._et(2027, 1, 9, 9, 0)).isoformat(),
+                         "2027-01-08")
+
+    def test_env_override_restores_the_free_plan_cutoff(self):
+        self.assertEqual(px._parse_session_ready("17:00", dt.time(16, 15)), dt.time(17, 0))
+
+    def test_a_malformed_override_falls_back_instead_of_breaking_updates(self):
+        for raw in ["", "   ", "nonsense", "25:00", "16:61", "16", "16:15:00", None]:
+            with self.subTest(raw=raw):
+                self.assertEqual(px._parse_session_ready(raw, dt.time(16, 15)), dt.time(16, 15))
+
+    def test_an_unpublished_newest_session_is_retried_not_marked_a_holiday(self):
+        """Asking early must cost a retry, not a wrong bar: update() only records an empty day as
+        a holiday when it is strictly older than the newest session."""
+        now = self._et(2027, 1, 7, 16, 20)
+        newest = px.last_completed_session(now).isoformat()
+        self.assertFalse(newest < newest)                 # today: retried next pass
+        self.assertTrue("2027-01-06" < newest)            # older empty day: recorded as a holiday

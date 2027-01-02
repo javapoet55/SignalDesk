@@ -7,6 +7,10 @@
   assembled into a history_cache.json in exactly the format the V5 scripts use:
       {"tickers": [...], "history": {"YYYY-MM-DD": {"SYM": {"o","h","l","c","v"}}}}
 * Optional: today's bar-so-far from the snapshot endpoint (intraday preview).
+* A session counts as available at SESSION_READY_ET (16:15 New York, matching
+  Massive's 15-minute delay on the paid plans). PRICE_SESSION_READY=HH:MM
+  overrides it; use 17:00 on the free Stocks Basic plan, which refuses the
+  current day until midnight ET.
 
 The API key is sent only in an Authorization header and is redacted from every
 error and log line.
@@ -172,10 +176,36 @@ def to_massive_symbol(sym: str) -> str:
     return sym.replace("-", ".")
 
 
+def _parse_session_ready(raw: str, default: dt.time) -> dt.time:
+    """HH:MM in New York time, or the default. A malformed value must never stop price updates."""
+    try:
+        hh, mm = (raw or "").strip().split(":")
+        return dt.time(int(hh), int(mm))
+    except (ValueError, TypeError):
+        return default
+
+
+# When a session's daily bar is treated as available, New York time.
+#
+# Massive serves the grouped-daily endpoint 15 minutes delayed on the paid Stocks plans, so the
+# 16:00 close is readable from about 16:15. The old value was 17:00, which is safe on every plan
+# but leaves a run between 16:00 and 17:00 scoring the PREVIOUS session -- the case that matters,
+# because a strategy schedule set just after the close is the natural place to put one.
+#
+# The free Stocks Basic plan is the exception: it refuses the current day until midnight ET. Set
+# PRICE_SESSION_READY=17:00 there (or anywhere Massive publishes late) to restore the old
+# behaviour without a deploy.
+#
+# Asking early is cheap rather than wrong: PriceStore.update never records an empty result for the
+# newest session as a holiday, so a day that is not published yet is simply retried on the next
+# pass (the refresh loop runs every 30 minutes).
+SESSION_READY_ET = _parse_session_ready(os.environ.get("PRICE_SESSION_READY", ""), dt.time(16, 15))
+
+
 def last_completed_session(now_utc: dt.datetime) -> dt.date:
-    """Latest weekday whose daily bar should exist (after 17:00 New York time)."""
+    """Latest weekday whose daily bar should exist (after SESSION_READY_ET, New York time)."""
     et = now_utc.astimezone(ET)
-    d = et.date() if et.hour >= 17 else et.date() - dt.timedelta(days=1)
+    d = et.date() if et.time() >= SESSION_READY_ET else et.date() - dt.timedelta(days=1)
     while d.weekday() >= 5:
         d -= dt.timedelta(days=1)
     return d
