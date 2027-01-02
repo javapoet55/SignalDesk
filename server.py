@@ -1288,7 +1288,7 @@ padding:7px 10px;font-weight:600}
 .cpick .row{display:flex;gap:6px;flex-wrap:nowrap}.top2 .cpick select{width:auto}
 .cpick input{width:72px;font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);
 border-radius:8px;padding:7px 8px}.chint{grid-column:1/-1;font-size:12.5px;color:var(--muted);margin-top:-4px}.top2 label{display:flex;
-flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}.top2 select{width:100%}
+flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}.top2 select{width:100%}#qualified{grid-column:1/-1;flex-basis:100%;margin:4px 0 0;font-size:15px;font-weight:600;color:var(--ink)}
 .run-filters{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;
 border:0;border-top:1px solid var(--line);padding:12px 0 0;margin:0;min-width:0}
 .run-filters legend{font-size:13px;padding-right:8px}.run-filters input{width:100%;min-width:0;box-sizing:border-box;font:inherit;color:var(--ink);
@@ -1482,6 +1482,10 @@ def render_strategies(app: App) -> str:
         + ("FinViz Elite" if st.price_source == "finviz" else "Massive") + "</option></select></label>"
         + _candles_hint([n for n, m in strategies if m.get("candles") is True])
         + "<fieldset class='run-filters'><legend>Optional ticker filters</legend>" + filter_fields
+        # The count lives here rather than only in the Ticker source option text: that box is a
+        # 1fr grid column and clips anything past "5549 ticke...", so a number appended there is
+        # invisible unless the list is open and the browser widens the popup.
+        + "<p id='qualified' aria-live='polite'></p>"
         + "</fieldset></div>")
 
     out.append("<section class='card slist'><div class='shead'><b>Select Strategies</b>"
@@ -1764,6 +1768,7 @@ upd();if(__BUSY__)setTimeout(function(){if(!dirty)location.reload()},10000);
 (function(){
  var sel=document.querySelector("select[name='scan']");if(!sel)return;
  var boxes=[].slice.call(document.querySelectorAll(".run-filters input[type='number']"));
+ var line=document.getElementById("qualified"),last=null;
  /* Remember each option's own label once, so repeated refreshes annotate the original
     text instead of appending to an answer from the previous keystroke. */
  [].slice.call(sel.options).forEach(function(o){if(o.dataset.base==null)o.dataset.base=o.text;});
@@ -1771,20 +1776,32 @@ upd();if(__BUSY__)setTimeout(function(){if(!dirty)location.reload()},10000);
  function refresh(){
   var q=boxes.filter(function(i){return i.value!=="";})
              .map(function(i){return encodeURIComponent(i.name)+"="+encodeURIComponent(i.value);}).join("&");
-  var any=q.length>0,mine=++seq;
-  if(!any){  /* no filters set: the raw count already is the answer */
-   [].slice.call(sel.options).forEach(function(o){o.text=o.dataset.base;});return;}
+  var mine=++seq;
   fetch("/strategies/scan-counts"+(q?"?"+q:""),{credentials:"same-origin"})
-   .then(function(r){return r.ok?r.json():null;})
+   .then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
    .then(function(counts){
-    if(!counts||mine!==seq)return;  /* a later keystroke already won */
+    if(mine!==seq)return;  /* a later keystroke already won */
+    last=counts;
     [].slice.call(sel.options).forEach(function(o){
-     var n=counts[o.value];
-     o.text=o.dataset.base+(n==null?"":" · "+n+" pass filters");});})
-   .catch(function(){});
+     var c=counts[o.value];
+     o.text=o.dataset.base+(q&&c&&!c.estimate?" · "+c.pass+" pass filters":"");});
+    say();})
+   .catch(function(){if(mine===seq){last=null;say("Could not count tickers. Reload the page to try again.");}});
+ }
+ /* The answer for the selected source, inside the filter box where it is always visible. */
+ function say(problem){
+  if(!line)return;
+  if(typeof problem==="string"){line.textContent=problem;return;}
+  if(!last){line.textContent="";return;}
+  if(last.error){line.textContent=last.error;return;}
+  var c=last[sel.value];
+  if(!c){line.textContent="No saved scan to count for this source yet.";return;}
+  line.textContent=(c.estimate?"About ":"")+c.pass.toLocaleString()+" of "+c.total.toLocaleString()
+   +" tickers qualify"+(c.estimate?" (based on the "+c.estimate+" scan; the run builds a new list)":"");
  }
  boxes.forEach(function(i){i.addEventListener("input",function(){
   clearTimeout(timer);timer=setTimeout(refresh,400);});});
+ sel.addEventListener("change",say);
  refresh();
 })();
 """
@@ -2862,15 +2879,31 @@ class Handler(BaseHTTPRequestHandler):
         params = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
         try:
             filters = sm.universe_filters(params)
-        except ValueError:
-            # A half-typed bound ("1." , "-") is normal while someone is still typing. Answer
-            # with the unfiltered counts rather than an error the page would have to render.
-            filters = {}
-        counts: Dict[str, int] = {}
-        for run in [r for r in list_runs(s) if r.tickers is not None][:30]:
+        except ValueError as err:
+            # Say what is wrong (a minimum above its maximum, say). Falling back to unfiltered
+            # counts would report that everything passes when the run itself would be refused.
+            return self._send(200, json.dumps({"error": str(err)}).encode(), "application/json; charset=utf-8")
+        counts: Dict[str, dict] = {}
+
+        def count(run: RunInfo) -> Optional[dict]:
             n = sm.count_matching_tickers(s.reports_dir / run.stamp, run.tickers, filters)
-            if n is not None:
-                counts[run.stamp] = n
+            return None if n is None else {"total": len(run.tickers), "pass": n}
+
+        every = [r for r in list_runs(s) if r.tickers is not None]  # newest first
+        for run in every[:30]:
+            c = count(run)
+            if c:
+                counts[run.stamp] = c
+        if every and every[0].stamp in counts:
+            counts["latest"] = counts[every[0].stamp]
+        # These two sources build their list when the run starts, so the newest scan of the same
+        # kind stands in for it. "estimate" carries that scan's time, and the page shows it.
+        for key, market in ((TICKER_MARKET, True), (TICKER_FRESH, False)):
+            run = next((r for r in every
+                        if (s.reports_dir / r.stamp / sm.MARKET_MARKER).is_file() == market), None)
+            c = count(run) if run else None
+            if c:
+                counts[key] = {**c, "estimate": f"{run.when:%a %b %d, %H:%M}"}
         body = json.dumps(counts).encode()
         return self._send(200, body, "application/json; charset=utf-8")
 
