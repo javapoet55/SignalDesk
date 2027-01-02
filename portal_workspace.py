@@ -84,10 +84,16 @@ def shell(tabs, active, controls):
 MENU_SCRIPT = """
 (function(){
  const groups=document.querySelectorAll('.studio-group');
- let saved={};try{saved=JSON.parse(localStorage.getItem('finviz-menu-groups')||'{}')||{}}catch(_){}
+ function showActive(){
+   groups.forEach(group=>{
+     group.open=group.hasAttribute('data-active');
+     group.querySelector('summary').setAttribute('aria-expanded',String(group.open));
+   });
+ }
+ showActive();
+ addEventListener('pageshow',showActive);
  groups.forEach(group=>{
    const summary=group.querySelector('summary');
-   group.open=group.hasAttribute('data-active')||saved[group.dataset.group]===true;
    summary.setAttribute('aria-expanded',String(group.open));
    summary.addEventListener('click',event=>{
      if(group.hasAttribute('data-active'))event.preventDefault();
@@ -95,8 +101,6 @@ MENU_SCRIPT = """
    group.addEventListener('toggle',()=>{
      if(group.hasAttribute('data-active')&&!group.open)group.open=true;
      summary.setAttribute('aria-expanded',String(group.open));
-     saved[group.dataset.group]=group.open;
-     try{localStorage.setItem('finviz-menu-groups',JSON.stringify(saved))}catch(_){}
    });
  });
 })();

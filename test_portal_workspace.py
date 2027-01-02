@@ -51,6 +51,7 @@ class PortalWorkspaceTests(unittest.TestCase):
                     self.assertEqual(navigation.value.status, 200, label)
                     active = page.locator(".studio-group[data-active]")
                     self.assertTrue(active.evaluate("el => el.open"), label)
+                    self.assertEqual(page.locator(".studio-group[open]").count(), 1, label)
                     self.assertEqual(active.locator("[aria-current=page]").inner_text(), label)
                     self.assertEqual(page.locator(".studio-children a").count(), 9)
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width + 1)
@@ -65,7 +66,13 @@ class PortalWorkspaceTests(unittest.TestCase):
                 page.evaluate("localStorage.setItem('finviz-menu-groups', JSON.stringify({notes:false,research:true}))")
                 page.reload()
                 self.assertTrue(page.locator("[data-group=notes]").evaluate("el => el.open"))
-                self.assertTrue(page.locator("[data-group=research]").evaluate("el => el.open"))
+                self.assertFalse(page.locator("[data-group=research]").evaluate("el => el.open"))
+                self.assertEqual(page.locator(".studio-group[open]").count(), 1)
+                page.go_back()
+                self.assertEqual(page.locator(".studio-group[open]").count(), 1)
+                self.assertTrue(page.locator(".studio-group[data-active]").evaluate("el => el.open"))
+                page.go_forward()
+                self.assertEqual(page.locator(".studio-group[open]").count(), 1)
             page.set_viewport_size({"width":1536,"height":1000})
             page.goto(base + "/strategies")
             if os.getenv("STUDIO_SCREENSHOTS"):
@@ -184,7 +191,7 @@ class PortalWorkspaceTests(unittest.TestCase):
                 for label, module_tabs in (("Strategy Library", "Strategy workspace"), ("VectorBT PRO", None), ("Paper Trading", "Paper trading")):
                     if width < 761:
                         page.get_by_role("button", name="Menu").click()
-                    target = rail.get_by_role("link", name=label, exact=True)
+                    target = rail.get_by_role("link", name=label, exact=True, include_hidden=True)
                     parent = target.locator("xpath=ancestor::details")
                     if not parent.evaluate("el => el.open"):
                         parent.locator("summary").click()
