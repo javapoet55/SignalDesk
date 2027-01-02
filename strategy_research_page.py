@@ -246,7 +246,7 @@ def results(record, names, query, state=None):
 
 def title(record, names):
     s = record["settings"]
-    return f"{names(s['strategy']) if s['strategy'] else 'All strategies'}, {day_text(s['start'])} to {day_text(s['end'], True)}"
+    return f"{names(s['strategy']) if s['strategy'] else 'All strategies'}, {day_text(s['start'], s['start'][:4] != s['end'][:4])} to {day_text(s['end'], True)}"
 
 
 def form(values, options, names, busy):

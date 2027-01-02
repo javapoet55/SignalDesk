@@ -313,6 +313,8 @@ class Form(unittest.TestCase):
     def test_default_dates_end_yesterday_and_start_three_months_earlier(self):
         for today, dates in (("2027-01-02", ("2026-10-01", "2027-01-01")), ("2026-06-01", ("2026-02-28", "2026-05-31")), ("2026-12-31", ("2026-09-30", "2026-12-30"))):
             self.assertEqual(srp.default_dates(today), dates)
+        heading = lambda start: srp.title(dict(settings=settings(start=start)), str)
+        self.assertEqual((heading("2025-11-25"), heading("2026-10-01")), ("All strategies, Nov 25, 2025 to Dec 31, 2026", "All strategies, Oct 1 to Dec 31, 2026"))
         sr.parse(dict(strategy="", start="2025-09-26", end="2026-10-31", hold="5"), set())   # exactly 400 days
 
     def test_all_scenarios_fit_one_batch(self):
