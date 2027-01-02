@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyze with AI · $strategy</title>
+$theme$refresh
+<style>$style</style>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <g id="stars" fill="currentColor" stroke="none"><path d="M11 2Q12 10 20 11Q12 12 11 20Q10 12 2 11Q10 10 11 2M20 0Q20.4 3.6 24 4Q20.4 4.4 20 8Q19.6 4.4 16 4Q19.6 3.6 20 0M19 15Q19.5 19.5 24 20Q19.5 20.5 19 25Q18.5 20.5 14 20Q18.5 19.5 19 15"/></g>
+    <path id="back" d="M21 12H3m8-8-8 8 8 8"/>
+    <g id="clock"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h5m4-4v5l3 2"/></g>
+    <g id="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+    <path id="moon" d="M20.9 14A9 9 0 0 1 10 3.1 9 9 0 1 0 20.9 14Z"/>
+    <path id="layers" d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/>
+    <g id="calendar"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 11h18"/></g>
+    <path id="expand" d="M14 3h7v7m0-7-7 7M3 14v7h7m-7 0 7-7"/>
+    <path id="shrink" d="M21 10h-7V3m0 7 7-7M3 14h7v7m0-7-7 7"/>
+    <g id="settings"><circle cx="15" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/><path d="M2 7h10.5m5 0H22M2 17h3.5m5 0H22"/></g>
+    <path id="down" d="m6 9 6 6 6-6"/>
+    <path id="bookmark" d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5Z"/>
+    <path id="bars" d="M5 20v-5m7 5V9m7 11V4" stroke-width="2.7"/>
+    <path id="trend" d="m2 18 7-8 4 4 9-9m-7 0h7v7"/>
+    <g id="database"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></g>
+    <path id="shield" d="M12 2 3.5 6v5q0 7 8.5 11 8.5-4 8.5-11V6ZM8 12l3 3 5-6"/>
+    <g id="copy"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></g>
+    <g id="grid"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M10 9v12"/></g>
+    <path id="download" d="M3 15v4q0 2 2 2h14q2 0 2-2v-4M12 3v12m-5-5 5 5 5-5"/>
+    <g id="info"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6m0-10v.4"/></g>
+    <path id="close" d="m5 5 14 14M5 19 19 5"/>
+  </defs>
+</svg>
+<main>
+  <nav>
+    <a aria-label="Back to strategy results" href="/strategies/results/$rid/"><svg><use href="#back"/></svg><span>Strategy results</span></a>
+    <span class="slash">/</span><span class="strategy">$strategy</span>
+    <button class="push" id="history" aria-label="History"><svg><use href="#clock"/></svg><span>History</span></button>
+    <div class="segment" role="group" aria-label="Color theme">
+      <button data-theme-choice="light" aria-label="Day"><svg><use href="#sun"/></svg></button>
+      <button data-theme-choice="dark" aria-label="Night"><svg><use href="#moon"/></svg></button>
+    </div>
+  </nav>
+  <header>
+    <h1><svg><use href="#stars"/></svg>Analyze with AI</h1>
+    <div class="meta"><span><svg><use href="#layers"/></svg>$count</span><span><svg><use href="#calendar"/></svg>$date</span></div>
+  </header>
+  <form action="/strategies/analyze" method="post">
+    <input type="hidden" name="rid" value="$rid">
+    <fieldset $disabled>
+      <div class="editor">
+        <textarea name="question" aria-label="Your question (optional)" maxlength="1200" placeholder="Which BUY stocks had the highest relative volume? Show the top five and flag any missing data.">$question</textarea>
+        <button type="button" id="resize" aria-label="Expand prompt" aria-expanded="false"><svg><use href="#expand"/></svg></button>
+      </div>
+      <div class="actions">
+        <label class="window"><svg><use href="#settings"/></svg><select name="window" aria-label="Previous trading sessions"></select><svg><use href="#down"/></svg></label>
+        <button type="button" id="saved" aria-label="Saved prompts"><svg><use href="#bookmark"/></svg><span>Saved prompts</span></button>
+        <button type="submit" class="primary push" aria-label="Analyze BUY stocks" title="Analyze BUY stocks (⌘ / Ctrl + Enter)"><svg><use href="#stars"/></svg>$action</button>
+      </div>
+    </fieldset>
+    <div class="suggestions">
+      <button type="button" data-prompt="double" $disabled><svg><use href="#bars"/></svg>Volume above 2×</button>
+      <button type="button" data-prompt="price" $disabled><svg><use href="#trend"/></svg>Compare price changes</button>
+      <button type="button" data-prompt="missing" $disabled><svg><use href="#database"/></svg>Find missing data</button>
+      <button type="button" id="privacy" class="push"><svg><use href="#shield"/></svg>Data &amp; privacy<svg class="chevron"><use href="#down"/></svg></button>
+    </div>
+  </form>
+  <p id="changed" role="status" hidden>Showing the previous analysis. Select Analyze to update the results.</p>
+  <p id="notice" role="status">$status</p>
+  <noscript>Enable JavaScript to use the analysis controls and review results.</noscript>
+  <section id="intro" hidden>
+    <h2>Explore your BUY signals</h2>
+    <p>Ask a question about historical prices and volume, or leave the prompt blank for a volume comparison.</p>
+    <p>Submitting a question sends it to OpenAI with the BUY symbols, historical bars and calculated metrics.</p>
+  </section>
+  <section id="output" hidden>
+    <div class="summary">
+      <h2><svg><use href="#stars"/></svg><span id="summaryLabel">AI summary</span></h2>
+      <button class="push" id="copyAnswer" aria-label="Copy summary" title="Copy summary"><svg><use href="#copy"/></svg></button>
+    </div>
+    <div id="answer"></div>
+    <button id="more" class="link" hidden>Read full answer</button>
+    <button id="gaps" class="link" hidden></button>
+    <div class="panel">
+      <div class="toolbar">
+        <h2 id="heading"></h2>
+        <div class="segment push" role="group" aria-label="Display">
+          <button aria-label="Table" aria-pressed="true" id="showTable"><svg><use href="#grid"/></svg></button>
+          <button aria-label="Chart" aria-pressed="false" id="showChart"><svg><use href="#bars"/></svg></button>
+        </div>
+        <button class="outline" id="export"><svg><use href="#download"/></svg>Export CSV</button>
+      </div>
+      <div class="scroll"><table aria-labelledby="heading"><thead></thead><tbody></tbody></table></div>
+      <div id="chart" hidden></div>
+      <p id="empty" hidden></p>
+      <footer>
+        <span><svg><use href="#info"/></svg><span id="note"></span></span>
+        <button class="push link" id="toggle"></button>
+      </footer>
+    </div>
+  </section>
+  <dialog aria-labelledby="modalTitle">
+    <div class="toolbar"><h2 id="modalTitle"></h2><button class="push" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button></div>
+    <div id="contents"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+</main>
+<script id="analysis-data" type="application/json">$data</script>
+<script>$script</script>
+</body>
+</html>
