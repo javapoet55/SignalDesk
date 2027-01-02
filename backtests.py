@@ -710,6 +710,7 @@ def cohort(manager, rid, holds, fee, signal_tickers, now=None, *, target=None):
     """Buy the saved signal basket at its as-of close and price exits on subsequent sessions."""
     import finviz_prices
     from paper_trading.market import exchange
+    from prices import to_massive_symbol
 
     if not sm.RESULT_RE.fullmatch(rid):
         raise ValueError("Select a valid strategy run.")
@@ -736,8 +737,18 @@ def cohort(manager, rid, holds, fee, signal_tickers, now=None, *, target=None):
     symbols = list(dict.fromkeys(s.strip().upper() for s in signal_tickers(folder)))
     if not symbols or len(symbols) > 5000:
         raise ValueError("Select a run with 1–5,000 buy symbols.")
-    if not manager.finviz or meta.get("price_source", "finviz") != "finviz":
-        raise ValueError("Batch signal outcomes require a Finviz daily-price run.")
+    # Replay a run against the source that scored it. Falling back to the other one is not a
+    # convenience: the two providers adjust for splits and dividends differently, so a crossed
+    # replay either trips the recorded-vs-cached check below or, on a basket with no saved
+    # snapshot to check against, quietly prices a different series and reports it as the outcome.
+    source = meta.get("price_source", "finviz")
+    if source not in ("finviz", "massive"):
+        raise ValueError(f"Batch signal outcomes do not support the {source} price source.")
+    if source == "finviz" and not manager.finviz:
+        raise ValueError("This run was scored with FinViz daily prices, which are unavailable now.")
+    if source == "massive" and not manager.prices.trading_days():
+        raise ValueError("This run was scored with Massive daily prices, but none are stored. "
+                         "Update prices on the Strategies tab, then try again.")
     now = now or dt.datetime.now(dt.timezone.utc)
     cal = exchange()
     if not cal.is_session(meta["asof"]):
@@ -764,6 +775,10 @@ def cohort(manager, rid, holds, fee, signal_tickers, now=None, *, target=None):
     if elapsed[0] and sm.regular_file(snapshot, folder):
         saved_quotes = json.loads(snapshot.read_text()).get("history", {}).get(dates[0], {})
     observed_days = [s.date().isoformat() for s in window if cal.session_open(s) <= now]
+    # The Massive store is day-major, so one pass over the sessions this replay touches serves
+    # every symbol. Reading it up front keeps the per-symbol loop below free of file work.
+    massive_bars = (manager.prices.bars_by_symbol(symbols, set(dates) | set(close_days) | set(observed_days))
+                    if source == "massive" and elapsed[0] else {})
 
     def positive(value):
         return (
@@ -773,17 +788,25 @@ def cohort(manager, rid, holds, fee, signal_tickers, now=None, *, target=None):
     for symbol in symbols:
         bars = {}
         if elapsed[0] and re.fullmatch(r"[A-Z0-9][A-Z0-9.\-]{0,14}", symbol):
-            for candidate in dict.fromkeys(
-                [symbol, symbol.replace("-", "."), symbol.replace(".", "-")]
-            ):
-                path = manager.finviz.cache_dir / (candidate + ".csv")
-                if sm.regular_file(path, manager.finviz.cache_dir):
-                    try:
-                        bars, _ = finviz_prices.parse_quote_csv(path.read_text())
-                    except (OSError, ValueError, finviz_prices.FinvizPriceError):
-                        continue
+            if source == "massive":
+                # Massive writes class shares as BRK.B; the run's tickers came from FinViz, which
+                # writes BRK-B. Try the converted spelling first, then the symbol as given.
+                for candidate in dict.fromkeys([to_massive_symbol(symbol), symbol]):
+                    bars = massive_bars.get(candidate) or {}
                     if bars:
                         break
+            else:
+                for candidate in dict.fromkeys(
+                    [symbol, symbol.replace("-", "."), symbol.replace(".", "-")]
+                ):
+                    path = manager.finviz.cache_dir / (candidate + ".csv")
+                    if sm.regular_file(path, manager.finviz.cache_dir):
+                        try:
+                            bars, _ = finviz_prices.parse_quote_csv(path.read_text())
+                        except (OSError, ValueError, finviz_prices.FinvizPriceError):
+                            continue
+                        if bars:
+                            break
         aliases = (symbol, symbol.replace("-", "."), symbol.replace(".", "-"))
         recorded = next((saved_quotes[key]["c"] for key in aliases if positive(saved_quotes.get(key, {}).get("c"))), None)
         cached = positive(bars.get(dates[0], {}).get("c"))

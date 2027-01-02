@@ -312,6 +312,28 @@ class PriceStore:
                                         "c": float(r["c"]), "v": float(r["v"] or 0)}
         return out
 
+    def bars_by_symbol(self, symbols: Iterable[str], days: Iterable[str]) -> Dict[str, Dict[str, dict]]:
+        """{symbol: {day: bar}} for the given days -- the transpose of this day-major store.
+
+        Each stored file holds one session for every US ticker, so this reads a wanted day once
+        however many symbols are asked for. That is the opposite trade to the FinViz cache, which
+        keeps one file per ticker: a 500-symbol basket over a 10-session hold costs 10 reads here
+        and 500 there, while a 2-symbol basket over a year costs ~252 here and 2 there.
+
+        Keys are spelled the way Massive writes them (BRK.B, not BRK-B), because two FinViz
+        spellings can map to one Massive symbol and collapsing them would silently drop one.
+        Days that are holidays, or outside the stored window, are skipped rather than raising.
+        """
+        wanted = {to_massive_symbol(s) for s in symbols}
+        out: Dict[str, Dict[str, dict]] = {s: {} for s in wanted}
+        stored = set(self.trading_days())
+        for day in sorted(set(days)):
+            if day not in stored:
+                continue
+            for sym, bar in self._read_day(day, wanted).items():
+                out[sym][day] = bar
+        return out
+
     def build_cache(self, finviz_tickers: Iterable[str], include_intraday: bool = False,
                     client: Optional[MassiveClient] = None, now_utc: Optional[dt.datetime] = None,
                     extra: Iterable[str] = ("SPY",)) -> Tuple[dict, Dict[str, object]]:
