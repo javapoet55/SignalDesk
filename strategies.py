@@ -187,15 +187,23 @@ def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
                 if value is not None:
                     snapshot.setdefault(field, value)
 
-    # A scan taken before a filter's column existed has no data for it. Excluding every
-    # ticker then would look like "nothing matched" when the truth is "this scan cannot
-    # answer that"; skip the filter and say so instead.
-    skipped = sorted({key.split("_")[0] for key in filters
-                      if FILTER_COLUMNS.get(key.split("_")[0], ("", None))[0] not in present})
+    # A filter can only be applied where the scan actually carries usable values for it.
+    # Judging that by the column NAME is not enough: a column can be present and empty
+    # for every row (an export whose header this build did not recognise), and because a
+    # ticker with a missing value is excluded, that silently threw away the whole
+    # universe and surfaced as "No tickers matched" - a market verdict, not the truth.
+    # Usability is therefore decided by whether any ticker parsed a value.
+    usable = {field for field in FILTER_COLUMNS
+              if any(field in snap for snap in snapshots.values())}
+    skipped = sorted({key.split("_")[0] for key in filters if key.split("_")[0] not in usable})
     active = {key: bound for key, bound in filters.items() if key.split("_")[0] not in skipped}
     if skipped and note:
-        note("This scan has no " + ", ".join(FILTER_COLUMNS[f][0] for f in skipped)
-             + " column, so that filter was skipped. Re-run the scan to record it.")
+        for field in skipped:
+            column = FILTER_COLUMNS[field][0]
+            why = "has no %s column" % column if column not in present else \
+                  "records no usable %s values" % column
+            note(f"This scan {why}, so that filter was skipped rather than excluding every "
+                 f"ticker. Re-run the scan to record it.")
 
     def matches(ticker: str) -> bool:
         for key, bound in active.items():
@@ -205,7 +213,21 @@ def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
                 return False
         return True
 
-    return [ticker for ticker in tickers if matches(ticker)]
+    kept = [ticker for ticker in tickers if matches(ticker)]
+    # When a filter set empties the universe, name the one responsible: "nothing matched"
+    # otherwise reads as a fact about the market rather than about one bound.
+    if tickers and not kept and active and note:
+        for key, bound in active.items():
+            field, side = key.split("_")
+            survivors = sum(1 for t in tickers
+                            if (lambda v: v is not None and not (side == "min" and v < bound)
+                                and not (side == "max" and v > bound))(
+                                    snapshots.get(t.upper(), {}).get(field)))
+            if survivors == 0:
+                note(f"Every ticker was excluded by {key} = {bound:g} on its own "
+                     f"({FILTER_COLUMNS[field][0]}). Loosen or clear that filter.")
+    return kept
+
 
 
 def parse_candles(spec: str) -> Tuple[int, str]:
@@ -964,7 +986,17 @@ class StrategyManager:
         _atomic_json(folder / MARKET_MARKER,
                      {"source": "whole stock market", "tickers": len(tickers),
                       "fetched_utc": utc_now().isoformat(timespec="seconds")})
-        say(f"Whole-market ticker list: {len(tickers)} tickers.")
+        mapped = set(parsed.mapping or ())
+        with_vol = sum(1 for r in rows if (r.fields.get("avg_volume") or "").strip())
+        say(f"Whole-market ticker list: {len(tickers)} tickers "
+            f"({with_vol} with an average-volume value).")
+        if with_vol == 0:
+            # Without this the volume filter would silently exclude everything. Name the
+            # headers FinViz actually sent so the column alias can be corrected.
+            say("WARNING: this export carried no average-volume values"
+                + ("" if "avg_volume" in mapped else " and no recognised average-volume column")
+                + f"; headers received: {parsed.header}. "
+                "The average-volume filter will be skipped until that is fixed.")
         return folder
 
     def _resolve_scan(self, scan: str) -> Optional[Path]:
