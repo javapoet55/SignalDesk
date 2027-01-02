@@ -1001,6 +1001,28 @@ def render_scan_card(app: App, now: dt.datetime, running: bool) -> str:
                    "<form method='post' action='/scans/schedule/cancel' style='margin:0'>"
                    f"<input type='hidden' name='id' value='{e(j['id'], quote=True)}'>"
                    f"<button type='submit' class='ghost'>{label}</button></form></div>")
+    warms = [j for j in jobs if sched.job_kind(j) == "prices" and j["status"] in ("scheduled", "missed")]
+    out.append("<h3>Price cache warm</h3>")
+    out.append("<p class='muted' style='margin:4px 0;font-size:13px'>FinViz serves one ticker per price "
+               "request, so the first whole-market run of the day carries nearly all of the cost. "
+               "Downloading after the close settles (16:05 ET) leaves that day's runs reading from disk. "
+               "Schedule it for a quiet time: it takes a while and is meant to run unattended.</p>")
+    for j in warms:
+        label = "Cancel" if j["status"] == "scheduled" else "Dismiss"
+        extra = " · <span class='bad'>missed (server was offline)</span>" if j["status"] == "missed" else ""
+        hist = j.get("history") or []
+        last = (f"<div class='muted' style='font-size:13px'>Last: {e(_fmt_short(hist[-1].get('at_utc'), s.tz))} · "
+                f"{e(str(hist[-1].get('result', '')))}</div>") if hist else ""
+        out.append(f"<div class='line'><span>{e(_scan_job_text(app, j))}{extra}{last}</span>"
+                   "<form method='post' action='/scans/schedule/cancel' style='margin:0'>"
+                   f"<input type='hidden' name='id' value='{e(j['id'], quote=True)}'>"
+                   f"<button type='submit' class='ghost'>{label}</button></form></div>")
+    if not warms:
+        out.append("<form method='post' action='/scans/warm' class='line' style='margin:0'>"
+                   "<span>Every weekday at "
+                   "<input type='time' name='time' value='13:15' required> "
+                   f"({e(str(s.tz))})</span>"
+                   "<button type='submit' class='ghost'>Schedule warm</button></form>")
     fresh = [j for j in jobs if sched.job_kind(j) == "strategies" and j.get("scan") == TICKER_FRESH
              and j["status"] == "scheduled"]
     if fresh:
@@ -2365,7 +2387,7 @@ def protected_change_label(path: str, raw: bytes, content_type: str) -> Optional
         "/strategies/delete": "Move strategy to recycle bin", "/strategies/upload": "Upload or replace strategy",
         "/strategies/mcap": "Replace market-cap configuration", "/strategies/mcap/delete": "Remove market-cap configuration",
         "/strategies/autoset": "Change automatic strategy settings", "/strategies/auto": "Change automatic strategy settings",
-        "/strategies/schedule/cancel": "Cancel strategy schedule", "/scans/schedule/cancel": "Cancel scan schedule",
+        "/strategies/schedule/cancel": "Cancel strategy schedule", "/scans/schedule/cancel": "Cancel scan schedule", "/scans/warm": "Schedule price cache warm",
         "/presets/add": "Add screener preset", "/presets/remove": "Remove screener preset",
         "/strategies/restore": "Restore strategy archive",
         "/strategies/settings/snapshot": "Save strategy version",
@@ -3007,7 +3029,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(303, b"", "text/plain; charset=utf-8",
                               {"Location": "/login?signed_out=1", "Set-Cookie": self._session_cookie("logged-out")})
         upload_routes = ("/strategies/upload", "/strategies/mcap", "/journal/import")
-        form_routes = ("/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
+        form_routes = ("/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/warm", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
                        "/presets/topn",
                        "/strategies/delete",
                        "/strategies/backtest", "/strategies/results/delete", "/strategies/tvlink", "/strategies/cancel", "/strategies/note", "/strategies/run",
@@ -3114,10 +3136,12 @@ class Handler(BaseHTTPRequestHandler):
             started = self.app.runner.start("manual")
             return self._send(303, b"", "text/plain; charset=utf-8",
                               {"Location": "/?started=1" if started else "/?busy=1"})
-        if path in ("/scans/go", "/scans/schedule/cancel"):
+        if path in ("/scans/go", "/scans/schedule/cancel", "/scans/warm"):
             try:
                 if path == "/scans/go":
                     message = self._scan_go(form)
+                elif path == "/scans/warm":
+                    message = self._scan_warm(form)
                 else:
                     message = self._scan_cancel(form.get("id", ""))
                 self.app.set_flash("ok", message, "scans")
@@ -3260,11 +3284,29 @@ class Handler(BaseHTTPRequestHandler):
                                 now=app.clock(), kind="scan")
         return "Scheduled: " + _scan_job_text(app, job) + "."
 
+    def _scan_warm(self, form: Dict[str, str]) -> str:
+        """Scans tab: schedule the nightly whole-market price download."""
+        app = self.app
+        if app.schedules is None:
+            raise ValueError("Scheduling is not available.")
+        if app.strategies is None or app.strategies.finviz is None:
+            raise ValueError("Warming the price cache needs the FinViz price source "
+                             "(set FINVIZ_API_TOKEN).")
+        job = app.schedules.add([], "market", "close", "weekdays", "", form.get("time", ""),
+                                now=app.clock(), kind="prices")
+        return "Price cache warm scheduled: " + _scan_job_text(app, job) + "."
+
     def _scan_cancel(self, job_id: str) -> str:
-        if self.app.schedules is None or not any(j["id"] == job_id for j in self.app.schedules.jobs("scan")):
+        store = self.app.schedules
+        if store is None:
             raise ValueError("That schedule no longer exists. Reload the page.")
-        j = self.app.schedules.cancel(job_id)
-        return "Scheduled scan cancelled." if j["status"] == "cancelled" else "Removed."
+        match = next((j for j in store.jobs() if j["id"] == job_id
+                      and sched.job_kind(j) in ("scan", "prices")), None)
+        if match is None:
+            raise ValueError("That schedule no longer exists. Reload the page.")
+        what = "Price cache warm" if sched.job_kind(match) == "prices" else "Scheduled scan"
+        j = store.cancel(job_id)
+        return f"{what} cancelled." if j["status"] == "cancelled" else "Removed."
 
     def _go(self, picked: List[str], form: Dict[str, str], times: Optional[List[str]] = None) -> str:
         """Run now, once later, or every weekday — the selected strategies on one ticker source.
@@ -4243,6 +4285,16 @@ def seed_scan_schedule(settings: Settings, state: State, schedules: "sched.Sched
     return n
 
 
+def warm_price_cache(app: App) -> str:
+    """Pull the whole market's daily bars into the price cache, for a scheduled prices job."""
+    if app.strategies is None:
+        return "strategies are not available"
+    try:
+        return app.strategies.warm_price_cache(note=log)
+    except Exception as err:                      # a warm must never take the scheduler down
+        return f"price warm failed: {type(err).__name__}: {err}"
+
+
 def run_scheduled_scan(app: App, poll: float = 2.0) -> str:
     """A scheduled scan job: run a scan (or join the one already running) and describe the outcome."""
     before = {r.stamp for r in list_runs(app.settings)}
@@ -4290,7 +4342,7 @@ def schedule_tick(app: App, now: Optional[dt.datetime] = None, log: Callable[[st
     started = 0
     for job, _when in app.schedules.due(now):
         args = (job, enqueue, lambda: run_fresh_scan(app), app.schedules.note_result, log,
-                lambda: run_scheduled_scan(app))
+                lambda: run_scheduled_scan(app), lambda: warm_price_cache(app))
         if background:
             threading.Thread(target=sched.dispatch, args=args, daemon=True).start()
         else:
