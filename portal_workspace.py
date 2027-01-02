@@ -42,15 +42,30 @@ def section_links(module, sections):
 
 
 def shell(tabs, active, controls):
+    groups = (
+        ("research", "Research", "scans", ("scans", "report", "tradingview")),
+        ("strategies", "Strategies", "strategies", ("strategies", "vectorbt")),
+        ("trading", "Trading", "tradingview", ("paper", "journal")),
+        ("notes", "Notes", "notebook", ("notes", "notebook")),
+    )
+    destinations = {key: (url, label) for key, url, label in tabs}
+    title = destinations.get(active, ("", "Account"))[1]
+    labels = {"strategies": "Strategy Library", "notebook": "General Notes"}
     links = []
-    title = "Account"
-    for key, url, label in tabs:
-        selected = key == active
-        if selected:
-            title = label
-        icon = design.icon("backtests") if key == "vectorbt" else f"<svg viewBox='0 0 24 24' aria-hidden='true'><path d='{ICONS[key]}'/></svg>"
-        links.append(f"<a href='{url}'" + (" aria-current='page'" if selected else "")
-                     + f">{icon}{escape(label)}</a>")
+    for group, label, icon_key, children in groups:
+        current = active in children
+        items = []
+        for key in children:
+            if key not in destinations:
+                continue
+            url, original = destinations[key]
+            selected = " aria-current='page'" if key == active else ""
+            items.append(f"<a href='{escape(url, quote=True)}'{selected}>{escape(labels.get(key, original))}</a>")
+        icon = f"<svg viewBox='0 0 24 24' aria-hidden='true'><path d='{ICONS[icon_key]}'/></svg>"
+        links.append(f"<details class='studio-group' data-group='{group}'" + (" open data-active='true'" if current else "")
+                     + f"><summary aria-expanded='{str(current).lower()}'>{icon}<span>{label}</span>"
+                     "<svg class='studio-chevron' viewBox='0 0 24 24' aria-hidden='true'><path d='m9 5 7 7-7 7'/></svg>"
+                     "</summary><div class='studio-children'>" + "".join(items) + "</div></details>")
     heading = escape(title)
     if active == "vectorbt":
         heading = ("<svg role='img' aria-label='VectorBT PRO' viewBox='0 0 133 26' width='133' height='26'>"
@@ -62,7 +77,7 @@ def shell(tabs, active, controls):
             "<nav aria-label='Portal modules'>" + "".join(links) + "</nav></aside>"
             "<header class='studio-bar'><button type='button' class='studio-menu' aria-controls='studio-rail' "
             "aria-expanded='false'>☰ Menu</button><strong>" + heading + "</strong>" + controls
-            + "</header><script>document.querySelector('.studio-menu').onclick=function(){"
+            + "</header><script>" + MENU_SCRIPT + "document.querySelector('.studio-menu').onclick=function(){"
             "const open=document.body.classList.toggle('studio-open');this.setAttribute('aria-expanded',open);"
             "};document.addEventListener('DOMContentLoaded',function(){const links=document.querySelectorAll('.module-sections a');"
             "function mark(){links.forEach((a,i)=>{if(location.hash?a.hash===location.hash:i===0)a.setAttribute('aria-current','location');"
@@ -70,8 +85,29 @@ def shell(tabs, active, controls):
             "{document.querySelector('.studio-menu').click();document.querySelector('.studio-menu').focus()}});</script>")
 
 
+MENU_SCRIPT = """
+(function(){
+ const groups=document.querySelectorAll('.studio-group');
+ let saved={};try{saved=JSON.parse(localStorage.getItem('finviz-menu-groups')||'{}')||{}}catch(_){}
+ groups.forEach(group=>{
+   const summary=group.querySelector('summary');
+   group.open=group.hasAttribute('data-active')||saved[group.dataset.group]===true;
+   summary.setAttribute('aria-expanded',String(group.open));
+   summary.addEventListener('click',event=>{
+     if(group.hasAttribute('data-active'))event.preventDefault();
+   });
+   group.addEventListener('toggle',()=>{
+     if(group.hasAttribute('data-active')&&!group.open)group.open=true;
+     summary.setAttribute('aria-expanded',String(group.open));
+     saved[group.dataset.group]=group.open;
+     try{localStorage.setItem('finviz-menu-groups',JSON.stringify(saved))}catch(_){}
+   });
+ });
+})();
+"""
+
 CSS = """
-body:has(.studio-rail){--rail:204px;--sbg:#f4f7f7;--surface:#fff;--stroke:#cfdddf;--stext:#142c33;
+body:has(.studio-rail){--rail:270px;--sbg:#f4f7f7;--surface:#fff;--stroke:#cfdddf;--stext:#142c33;
 --sd-line:var(--stroke);--sd-card:var(--surface);--sd-ink:var(--stext);--sd-muted:var(--sub);--sd-mint:var(--signal);
 --sub:#4a626a;--tint:#d9f2e8;--signal:#12664e;margin:0;padding-left:var(--rail);box-sizing:border-box;
 background:var(--sbg);color:var(--stext);font-family:system-ui,-apple-system,sans-serif}
@@ -84,6 +120,19 @@ body:has(.studio-rail) main{width:100%;max-width:1560px;box-sizing:border-box;ma
 .studio-brand i{display:flex;align-items:end;gap:3px;height:23px}.studio-brand i span{width:4px;height:40%;background:var(--signal);border-radius:2px}.studio-brand i span:nth-child(2){height:70%}.studio-brand i span:last-child{height:100%}
 .studio-rail nav{display:grid;gap:5px;margin:0;padding:0;border:0}.studio-rail nav a{font-size:14px;padding:11px 12px;border-radius:8px;font-weight:550}
 .studio-rail nav a:hover,.studio-rail nav a[aria-current]{color:var(--signal);background:var(--tint)}
+.studio-group{margin:4px 0;border:0;padding:0;background:none}
+.studio-group summary{display:flex;align-items:center;gap:12px;padding:13px 10px;list-style:none;font-size:17px;font-weight:700;cursor:pointer;border-radius:8px;color:var(--stext)}
+.studio-group summary::-webkit-details-marker{display:none}
+.studio-group summary:hover{background:var(--tint)}
+.studio-group summary>svg:first-child{color:var(--signal);width:23px;height:23px}
+.studio-group .studio-chevron{margin-left:auto;width:17px;height:17px;transition:transform .15s}
+.studio-group[open] .studio-chevron{transform:rotate(90deg)}
+.studio-children{position:relative;margin:3px 0 12px 22px;padding-left:13px;border-left:1px solid var(--stroke)}
+.studio-rail .studio-children a{position:relative;padding:10px 12px;font-size:15px;font-weight:450;margin:2px 0}
+.studio-rail .studio-children a[aria-current]{font-weight:700;color:var(--signal)}
+.studio-children a[aria-current]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--signal);border-radius:4px}
+.studio-group summary:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+@media(prefers-reduced-motion:reduce){.studio-group .studio-chevron{transition:none}}
 .studio-rail svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65}
 .studio-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:43px;border-bottom:1px solid var(--stroke);padding-bottom:12px;margin:0 0 18px}
 .studio-bar .account-controls,.studio-bar .theme-switch{display:flex;align-items:center;gap:6px}.studio-bar form{margin:0}
@@ -107,7 +156,7 @@ body:has(.studio-rail) .card{border-radius:11px}.studio-stats{display:flex;flex-
 .studio-page .srow small{display:block;color:var(--sub)}.studio-preview{font-size:13px;line-height:1.65;color:var(--sub);overflow-wrap:anywhere}
 .studio-detail{width:min(850px,92vw);border:1px solid var(--stroke);border-radius:10px;background:var(--surface);color:var(--stext);padding:18px}.studio-detail::backdrop{background:#07141bb3}
 body:has(.studio-rail) .wrap,body:has(.studio-rail) .card{max-width:100%;box-sizing:border-box}
-@media(max-width:1050px){body:has(.studio-rail){--rail:172px}.studio-page[data-view=configure] #go{grid-template-columns:1fr}.studio-page .srow{gap:7px}}
+@media(max-width:1050px){body:has(.studio-rail){--rail:250px}.studio-page[data-view=configure] #go{grid-template-columns:1fr}.studio-page .srow{gap:7px}}
 @media(max-width:760px){body:has(.studio-rail){padding-left:0}.studio-menu{display:block}.studio-rail{display:none;inset:57px auto 0 0;box-shadow:8px 12px 22px #0003}.studio-open .studio-rail{display:block}
 .studio-bar{position:sticky;top:0;background:var(--sbg);padding:6px 0;z-index:41;min-height:44px}.studio-bar .welcome{display:none}.studio-bar strong{margin-right:auto}
 body:has(.studio-rail) main{padding:0 12px 40px}.studio-stats div{min-width:80px;padding:10px}.studio-page .srow .nm{flex:1 1 65%}.studio-page .card{overflow:auto}.studio-tabs{gap:0}
