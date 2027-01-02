@@ -77,5 +77,45 @@ class MassiveVolume(unittest.TestCase):
         self.assertIsNone(pick(SimpleNamespace(price_source="finviz", prices=store), "2026-12-31", {"vol_min": 1.0}))
 
 
+class RunUsesOnlyTheFilteredList(unittest.TestCase):
+    def test_a_whole_market_run_gives_the_strategy_only_qualifying_tickers(self):
+        import json
+        import test_strategies as ts
+        fake = ts.FakeMassive()
+        self.addCleanup(fake.close)
+        data = Path(tempfile.mkdtemp())
+        self.addCleanup(ts.shutil.rmtree, data, True)
+        (data / "reports").mkdir()
+        st = sm.StrategyManager(data, data / "reports", ts.sv.ZoneInfo("America/Los_Angeles"), {
+            "MASSIVE_API_KEY": ts.KEY, "MASSIVE_BASE_URL": fake.url, "MASSIVE_MIN_INTERVAL": "0",
+            "PRICE_HISTORY_DAYS": "80", "STRATEGY_TIMEOUT_SEC": "60"}, log=lambda m: None)
+        st.client._sleep = lambda s: None
+        st.prices.update(st.client, now_utc=ts.FRIDAY_EVENING)
+        names = ["S%03d" % i for i in range(60)]
+        scan = data / "reports" / "2026-10-23_140000"
+        scan.mkdir()
+        (scan / "tickers.txt").write_text("Run: 2026-10-23 14:00 PDT\n" + ",".join(names) + "\n")
+        (scan / "top_gainers.csv").write_text(HEAD + "".join(f"{n},5,500,1\n" for n in names))
+        averages = st.prices.average_volumes("2026-10-23")
+        expected = [n for n in names if averages.get(n, 0) >= 1e6]
+        self.assertTrue(0 < len(expected) < len(names))
+
+        st.upload_strategy("probe.py", b"def finviz_signals(tickers, asof, cache):\n"
+                           b"    return [{'Ticker': t, 'Status': 'BUY'} for t in tickers]\n")
+        st.enqueue("probe", scan.name, "close", "manual", filters={"vol_min": "1000000"})
+        for _ in range(300):
+            done = [m for m in st.results_dir.glob("*/meta.json") if json.loads(m.read_text()).get("status") in ("ok", "error")]
+            if done:
+                break
+            ts.time.sleep(0.1)
+        out = done[0].parent
+        self.assertEqual(json.loads(done[0].read_text())["status"], "ok", (out / "run.log").read_text()
+                         if (out / "run.log").exists() else "")
+        got = [line.split(",")[0] for line in (out / "signals.csv").read_text().splitlines()[1:]]
+        self.assertEqual(sorted(got), sorted(expected))
+        priced = {t for day in json.loads((out / "history_cache.json").read_text())["history"].values() for t in day}
+        self.assertEqual(priced - {"SPY"}, set(expected))
+
+
 if __name__ == "__main__":
     unittest.main()
