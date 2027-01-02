@@ -201,7 +201,7 @@ def details(record, directory, zone):
     title = escape(server._pretty_name(record.get("strategy", "")))
     exports = (
         (
-            f"<a download='{rid}-signals.csv' href='{base}signals.csv'>↓　Download CSV</a>"
+            f"<a download href='{base}signals.csv'>↓　Download CSV</a>"
             f"<a download='{rid}-signals.txt' href='{base}{server.SIGNAL_TXT}'>↓　Download TXT</a>"
         )
         if has_csv
