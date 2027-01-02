@@ -1403,10 +1403,11 @@ def _cancel_strategy_button(ident, label="Stop", disabled=False):
 
 
 def _delete_run_button(rid):
-    return ("<form method='post' action='/strategies/results/delete' style='display:inline-block;margin:0 0 0 8px'>"
+    return ("<form method='post' action='/strategies/results/delete' style='display:inline-block;margin:0 0 0 8px' "
+            "onsubmit=\"return confirm('Permanently delete this run result, including its files and log?')\">"
             "<input type='hidden' name='id' value='" + html.escape(rid, quote=True) + "'>"
             "<button type='submit' class='ghost delete-run' aria-label='Delete run " + html.escape(rid, quote=True)
-            + "' title='Delete run history (OTP required)' style='display:inline-flex;align-items:center;padding:6px'>"
+            + "' title='Delete run history' style='display:inline-flex;align-items:center;padding:6px'>"
             "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' aria-hidden='true'>"
             "<path d='M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7'/></svg></button></form>")
 
@@ -2346,6 +2347,11 @@ _SESSION_COOKIE = "finviz_session"
 _CHANGES = cg.PendingChanges()
 
 
+def change_codes_enabled() -> bool:
+    """Email codes for saving changes are off unless CHANGE_OTP_ENABLED=true. Sign-in codes are separate."""
+    return os.environ.get("CHANGE_OTP_ENABLED", "").lower() == "true"
+
+
 def render_archive(app: App) -> str:
     e = html.escape
     st = app.strategies
@@ -2353,7 +2359,8 @@ def render_archive(app: App) -> str:
            "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Strategy recovery · Signal desk</title>",
            _THEME_INIT + f"<style>{_CSS}{_STRAT_CSS}{_JOURNAL_DESIGN_CSS}{_DASHBOARD_THEME_CSS}{_STRATEGIES_THEME_CSS}</style></head><body class='journal-app dashboard-app strategies-app'><main>", render_tabs("strategies"),
            studio.subnav("versions"), "<div id='version-records'><h1>Recycle bin &amp; version history</h1>",
-           "<p class='muted'>Restore requires a fresh email OTP. All past scan results stay available.</p>"]
+           "<p class='muted'>" + ("Restore requires a fresh email OTP. " if change_codes_enabled() else "")
+           + "All past scan results stay available.</p>"]
     out.append(_flash_html(app, "archive"))
     for bucket, title, description in (
         ("trash", "Recycle bin", "Deleted strategies are recoverable for 30 days, then automatically removed. Restoring never overwrites an existing strategy."),
@@ -3056,7 +3063,7 @@ class Handler(BaseHTTPRequestHandler):
             label = protected_change_label(path, raw, self.headers.get("Content-Type", ""))
         except ValueError as err:
             return self._send(400, render_change(message=str(err)).encode(), "text/html; charset=utf-8")
-        if label:
+        if label and change_codes_enabled():
             return self._begin_change(path, raw, label)
         return self._apply_post(path, raw)
 
@@ -4205,7 +4212,7 @@ def render_journal_import(app: App) -> str:
                    "<th>Format</th><th class='n'>Executions</th><th class='n'>Added</th><th class='n'>Already in</th>"
                    f"<th class='n'>Skipped</th></tr></thead><tbody>{rows}</tbody></table></div>")
     out.append("<h2>Start over</h2><div class='card'><form method='post' action='/journal/clear' "
-               "data-confirm='Delete every trade, note and the import history? This needs an email code and "
+               "data-confirm='Delete every trade, note and the import history? This "
                "cannot be undone.'><button type='submit' class='danger'>Delete all journal data</button> "
                "<span class='hint'>Needs a fresh email code. Export a CSV first if you want a copy.</span></form></div>")
     return _journal_page("Import", "import", out)
