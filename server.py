@@ -4523,6 +4523,8 @@ def main() -> int:
         + ("MASSIVE_API_KEY set" if st.client else "MASSIVE_API_KEY not set"))
     threading.Thread(target=price_refresh_loop, args=(app, stop, log), daemon=True).start()
     threading.Thread(target=schedule_loop, args=(app, stop, log), daemon=True).start()
+    import drive_outputs
+    threading.Thread(target=drive_outputs.run_loop, args=(st.results_dir, stop, log), daemon=True).start()
     log(f"scheduled jobs: {sum(1 for j in app.schedules.jobs('scan') if j['status'] == 'scheduled')} scan, "
         f"{sum(1 for j in app.schedules.jobs('strategies') if j['status'] == 'scheduled')} strategy")
     httpd = ThreadingHTTPServer(("0.0.0.0", s.port), Handler)

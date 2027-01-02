@@ -1144,6 +1144,8 @@ class StrategyManager:
             meta.update(status=status, finished_utc=utc_now().isoformat(timespec="seconds"), **extra)
             _atomic_json(out / "meta.json", meta)
             self.log(f"strategy {name}: {status}")
+            if status == "ok" and job.get("reason") == "scheduled" and (out / "signals.csv").is_file():
+                _atomic_json(out / "drive_delivery.json", {"status": "pending"})
 
         strat = self.meta().get(name)
         if not strat or not (self.scripts_dir / strat["file"]).is_file():
