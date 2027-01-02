@@ -60,6 +60,7 @@ if str(_HERE) not in sys.path:  # find finviz_agent.py next to this file even un
 import backtests
 import dow_benchmark
 import research_copilot as copilot
+import strategy_analysis
 import finviz_agent as fa  # noqa: E402  same folder; its rules validate presets added on the page
 import drive_outputs
 import strategies as sm  # noqa: E402  Strategies tab (uploaded .py strategies + price data)
@@ -2102,6 +2103,8 @@ def render_result(app: App, rid: str) -> Optional[str]:
            "</span>" if STAMP_RE.match(scan or "") else "")
         + f"<span><span class='k'>Universe</span> {universe:,} tickers</span></div>",
     ]
+    if status == "ok":
+        out.append(f"<p><a class='btn' href='/strategies/analyze?rid={urllib.parse.quote(rid)}'>Analyze with AI</a></p>")
     notes = []
     if running:
         notes.append("Still running. This page refreshes every 5 seconds.")
@@ -3101,6 +3104,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._text(404, str(exc))
                 except ValueError as exc:
                     return self._text(503, str(exc))
+            if path == "/strategies/analyze":
+                return strategy_analysis.page(self, urllib.parse.parse_qs(parts.query).get("rid", [""])[0])
             if path == "/strategies/archive":
                 return self._send(200, render_archive(self.app).encode(), "text/html; charset=utf-8")
             if path == "/strategies":
@@ -3164,7 +3169,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(303, b"", "text/plain; charset=utf-8",
                               {"Location": "/login?signed_out=1", "Set-Cookie": self._session_cookie("logged-out")})
         upload_routes = ("/strategies/upload", "/strategies/mcap", "/journal/import")
-        form_routes = ("/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/warm", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
+        form_routes = ("/strategies/analyze", "/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/warm", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
                        "/presets/topn",
                        "/strategies/delete",
                        "/strategies/backtest", "/strategies/results/delete", "/strategies/tvlink", "/strategies/cancel", "/strategies/note", "/strategies/run",
@@ -3243,6 +3248,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._redirect("/vectorbt/indicators?job=" + vbt_indicators.submit(self.app.strategies, fields))
             except (ValueError, OSError) as err:
                 return vbt_indicators.page(self, {}, fields, str(err))
+        if path == "/strategies/analyze":
+            form = {k:v[0] for k,v in urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True).items()}
+            try:
+                strategy_analysis.submit(self.app.strategies, form.get("rid",""), int(form.get("window","30")), form.get("question",""))
+            except ValueError as err:
+                return strategy_analysis.page(self,form.get("rid",""),str(err))
+            return self._redirect("/strategies/analyze?rid=" + urllib.parse.quote(form["rid"]))
         if path == "/strategies/copilot":
             form = {k:v[0] for k,v in urllib.parse.parse_qs(raw.decode("utf-8",errors="replace"),keep_blank_values=True).items()}
             return self._research_copilot(form.get("job",""), form.get("hold",""), form=form)

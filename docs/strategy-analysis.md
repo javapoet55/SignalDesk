@@ -1,0 +1,9 @@
+# Strategy analysis
+
+Completed successful strategy reports and Run History details expose Analyze with AI. The authenticated page offers a default 30-session volume comparison and optional OpenAI question. A background job prepares metrics, fetching missing daily market summaries from Massive into the existing price cache. Requests use existing authentication and same-origin checks. API keys remain server-side.
+
+Only BUY, BUY SIGNAL, SIGNAL rows (or all ticker rows when no Status column exists) are included. Latest signal date per ticker is used. XNYS session dates exclude holidays and weekends. Signal-day volume is divided by the arithmetic mean of the preceding 30 session volumes. Signal day is excluded. Missing observations, non-finite values, and a zero denominator are flagged and excluded from ranking. Multi-day strategy signals are analyzed using daily volume on the signal date, not total candle volume. Partial current-day volume is refused.
+
+The question field accepts up to 1,200 characters and the window supports 5–60 sessions. Computed volume/price metrics and the underlying daily bars, limited to each ticker's signal date, are sent to the existing OpenAI Responses integration only when a question is submitted. Questions cannot execute code or arbitrary API URLs. News, fundamentals and live quotes are outside this feature. OPENAI_API_KEY and MASSIVE_API_KEY are already configured in production. RESEARCH_OPENAI_MODEL optionally overrides the existing model.
+
+Analysis saves its latest evidence and answer beside the run in ai_analysis.json. One analysis is allowed at a time per dashboard process. Interrupted jobs can be explicitly retried after restart. Failed AI requests leave the computed volume table available. Manual analysis does not alter signals, schedules or trades.

@@ -207,6 +207,8 @@ def details(record, directory, zone):
         if has_csv
         else "<small>Signal exports are available after a run writes its results.</small>"
     )
+    if record.get("status") == "ok":
+        exports += f"<a href='/strategies/analyze?rid={quote(rid)}'>Analyze with AI</a>"
     status = record.get("status")
     return (
         f"<header><h2>Run Details</h2><button type='button' class='rh-copy' data-copy='{rid}' title='{rid}' aria-label='Copy run ID'>Run ID · {rid}　⧉</button></header>"
