@@ -5,6 +5,7 @@ import base64
 import datetime as dt
 import http.client
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -697,6 +698,8 @@ class TestChangeGuard(unittest.TestCase):
 
     def test_change_is_not_applied_without_a_fresh_code(self):
         srv = LiveServer()
+        codes = patch.dict(os.environ, {"CHANGE_OTP_ENABLED": "true"})
+        codes.start()
         try:
             sv.protected_change_label = _REAL_PROTECTED_CHANGE_LABEL
             cfg_path = srv.app.settings.data_dir / "screens.json"
@@ -708,6 +711,28 @@ class TestChangeGuard(unittest.TestCase):
                 r, _ = srv.request("POST", path, headers={"Origin": f"http://{host}"}, form=data)
                 self.assertEqual((r.status, r.getheader("Location")), (303, "/login"), path)
                 self.assertEqual(cfg_path.read_text(), before, path)  # nothing changed
+        finally:
+            codes.stop()
+            sv.protected_change_label = lambda *a, **k: None
+            srv.close()
+
+    def test_change_is_applied_without_a_code_by_default(self):
+        # Sign-in still asks for a code; saving a change does not unless CHANGE_OTP_ENABLED=true.
+        srv = LiveServer()
+        try:
+            sv.protected_change_label = _REAL_PROTECTED_CHANGE_LABEL
+            self.assertFalse(sv.change_codes_enabled())
+            cfg_path = srv.app.settings.data_dir / "screens.json"
+            before = cfg_path.read_text()
+            host = f"127.0.0.1:{srv.port}"
+            r, _ = srv.request("POST", "/presets/topn", headers={"Origin": f"http://{host}"}, form={"top_n": "25"})
+            self.assertEqual(r.status, 303)
+            self.assertNotIn(r.getheader("Location") or "", ("/login", "/confirm-change"))
+            self.assertNotIn("/confirm-change", r.getheader("Location") or "")
+            self.assertNotEqual(cfg_path.read_text(), before)  # saved straight away
+            # a request from another site is still refused
+            r, _ = srv.request("POST", "/presets/topn", headers={"Origin": "http://evil.example"}, form={"top_n": "30"})
+            self.assertEqual(r.status, 403)
         finally:
             sv.protected_change_label = lambda *a, **k: None
             srv.close()
@@ -872,9 +897,10 @@ class TestJournalWeb(unittest.TestCase):
         self.upload("t.csv", self.CSV)
         try:
             sv.protected_change_label = _REAL_PROTECTED_CHANGE_LABEL
-            r, _ = self.post("/journal/clear", {})
-            self.assertEqual((r.status, r.getheader("Location")), (303, "/login"))
-            self.assertEqual(len(self.srv.app.journal.trades()), 3)  # nothing deleted
+            with patch.dict(os.environ, {"CHANGE_OTP_ENABLED": "true"}):
+                r, _ = self.post("/journal/clear", {})
+                self.assertEqual((r.status, r.getheader("Location")), (303, "/login"))
+                self.assertEqual(len(self.srv.app.journal.trades()), 3)  # nothing deleted
         finally:
             sv.protected_change_label = lambda *a, **k: None
         r, _ = self.post("/journal/clear", {})
