@@ -1,10 +1,13 @@
 """Grounded analysis of completed strategy BUY signals using Massive daily bars."""
+import csv
 import datetime as dt
 import html
 import json
 import math
 import re
 import threading
+from pathlib import Path
+from string import Template
 from urllib.parse import quote
 
 import exchange_calendars as xc
@@ -129,19 +132,55 @@ def read_state(folder):
     path = state_path(folder)
     if not sm.regular_file(path, folder):
         return {}
-    return json.loads(sm.read_text(path,folder,4_000_000))
+    try:
+        return json.loads(sm.read_text(path, folder, 16_000_000))
+    except json.JSONDecodeError:
+        # Allow retry if a previous result was truncated.
+        return dict(status='error', error='Could not read the saved analysis. Run it again.')
+
+
+def recent(state):
+    """Keep the last ten completed exchanges, without duplicating market data."""
+    entries = state.get('history', [])
+    if state.get('status') == 'complete' or 'facts' in state:
+        item = {key: state[key] for key in ('question', 'window', 'answer', 'created') if key in state}
+        entries = [item, *entries]
+    return entries[:10]
+
+
+def answer_fields(response, rows):
+    """The model can select symbols, but cannot supply or override table values."""
+    try:
+        reply = json.loads(response)
+    except ValueError:
+        # Support older text-only responses.
+        return dict(answer=response)
+    if not isinstance(reply, dict) or not isinstance(reply.get('answer'), str):
+        raise ValueError('The AI answer was incomplete. Please retry.')
+    known = {r['symbol'] for r in rows}
+    requested = reply.get('symbols')
+    if not isinstance(requested, list):
+        raise ValueError('The AI table selection was incomplete. Please retry.')
+    symbols = list(dict.fromkeys(s for s in requested if isinstance(s, str) and s in known))
+    view = reply.get('view')
+    if view not in ('top', 'selected', 'all') or (view == 'selected' and requested and not symbols):
+        view = 'top'
+    return dict(answer=reply['answer'], view=view, symbols=symbols[:50], prices=reply.get('prices') is True)
 
 
 def submit(st, rid, window, question):
     folder, meta = load_run(st,rid)
     if window not in range(5,61) or len(question)>1200:
         raise ValueError('Use 5–60 previous trading sessions and a question up to 1,200 characters.')
+    question = question.strip()
     with _LOCK:
         if _ACTIVE:
             raise ValueError('An analysis is already running. Please wait for it to finish.')
+        history = recent(read_state(folder))
         _ACTIVE.add(rid)
     def work():
-        result = dict(status='running',window=window,question=question)
+        result = dict(status='running', window=window, question=question,
+                      created=sm.utc_now().isoformat(), history=history)
         try:
             sm._atomic_json(state_path(folder),result)
             facts = evidence(st,folder,meta,window)
@@ -149,7 +188,7 @@ def submit(st, rid, window, question):
             if question:
                 try:
                     model, answer = ai.ask(facts,'Analyze strategy BUY stocks',question, strategy=True)
-                    result.update(model=model,answer=answer)
+                    result.update(model=model, **answer_fields(answer, facts['E2']['rows']))
                 except ValueError as err:
                     result['error'] = str(err)
         except Exception:
@@ -163,35 +202,58 @@ def submit(st, rid, window, question):
     threading.Thread(target=work,daemon=True).start()
 
 
+ASSETS = Path(__file__).resolve().parent / 'assets' / 'analysis'
+
+
 def page(handler, rid, message=''):
     import server
     try:
-        folder, meta = load_run(handler.app.strategies,rid)
-        state = read_state(folder)
-    except (ValueError,OSError):
-        return handler._text(404,'Completed strategy run not found.')
-    with _LOCK:
-        running = rid in _ACTIVE
+        folder, meta = load_run(handler.app.strategies, rid)
+        with _LOCK:
+            running = rid in _ACTIVE
+            state = read_state(folder)
+    except (ValueError, OSError):
+        return handler._text(404, 'Completed strategy run not found.')
+
     if state.get('status') == 'running' and not running:
         message = 'Analysis was interrupted by a server restart. Please run it again.'
-    e=html.escape
-    rows=state.get('facts',{}).get('E2',{}).get('rows',[])
-    def fmt(v):
-        return '—' if v is None else f'{v:,.2f}'
-    def table(items):
-        return '<table><thead><tr><th>Stock</th><th>Signal date</th><th>Volume</th><th>Prior average</th><th>Relative volume</th><th>Data status</th></tr></thead><tbody>'+''.join('<tr>'+''.join(f'<td>{e(str(v))}</td>' for v in (r['symbol'],r['date'],fmt(r['volume']),fmt(r['average']),fmt(r['relative_volume']),r['note']))+'</tr>' for r in items)+'</tbody></table>'
-    heading = f'{sum(r.get("relative_volume") is not None and r["relative_volume"] > 1 for r in rows)} of {len(rows)} BUY stocks above average' if 'facts' in state else 'Run analysis to view volume comparisons'
-    matched=[r for r in rows if r.get('relative_volume') is not None and r['relative_volume']>1]
-    body=f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Analyze with AI</title>{server._THEME_INIT}{'<meta http-equiv="refresh" content="5">' if running else ''}<style>{server._CSS} main{{max-width:1200px;margin:auto;padding:24px}}td,th{{padding:10px;text-align:left}}.scroll{{overflow:auto}}textarea{{width:100%;min-height:110px;box-sizing:border-box;padding:12px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px}}label{{display:block;margin:14px 0 8px}}form{{padding:20px;border:1px solid var(--border);border-radius:12px}}pre{{white-space:pre-wrap;font-family:inherit;line-height:1.6}}</style></head><body><main>
-    <div style="display:flex;justify-content:space-between;gap:16px"><a href="/strategies/results/{quote(rid)}/">← Back to strategy results</a>{server.theme_control()}</div><h1>Analyze with AI</h1><p>{e(meta.get('strategy',''))}</p>
-    <p>Compare each BUY stock's signal-day volume with the previous trading sessions. The signal day is excluded. Relative volume above 1 means above average.</p>
-    <form method="post" action="/strategies/analyze"><input type="hidden" name="rid" value="{e(rid)}"><label>Previous trading sessions <input type="number" name="window" min="5" max="60" value="{state.get('window',30)}" required></label>
-    <label>Your question (optional)<textarea name="question" maxlength="1200" placeholder="Which BUY stocks have relative volume above 1.5 and closed above their average closing price?">{e(state.get('question',''))}</textarea></label>
-    <p>Try “Show stocks with twice their average volume” or “Compare price changes for the highest-volume stocks.” Change the window for 10-, 20-, or 60-session comparisons. Answers use historical daily prices and volume available for this run. News, fundamentals, and live quotes are not included.</p>
-    <p>Submitting a question sends the BUY symbols, historical bars, calculated metrics and your question to OpenAI.</p><button {'disabled' if running else ''}>Analyze BUY stocks</button></form>
-    <p role="status">{e('Loading cached data and checking Massive…' if running else message or state.get('error',''))}</p>
-    <h2>{heading}</h2><div class="scroll">{table(matched)}</div>
-    <details><summary>All BUY stocks and missing data</summary><div class="scroll">{table(rows)}</div></details>
-    <h2>AI answer</h2><pre>{e(state.get('answer','Enter a question to request an explanation.'))}</pre>
-    <p>{e(state.get('facts',{}).get('E1',{}).get('statement',''))}</p></main></body></html>'''
-    return handler._html(200,body)
+    facts = state.get('facts', {})
+    rows = facts.get('E2', {}).get('rows', [])
+    if facts:
+        dates = [r['date'] for r in rows]
+    else:
+        try:
+            dates = list(selections(folder, meta).values())
+        except (ValueError, OSError, csv.Error) as err:
+            message = message or str(err)
+            dates = []
+    day = max(dates, default=meta.get('asof') or '')
+    try:
+        label = dt.date.fromisoformat(day).strftime('%b %d, %Y').replace(' 0', ' ')
+        if len(set(dates)) > 1:
+            label = 'Through ' + label
+    except (TypeError, ValueError):
+        label = 'Date unavailable'
+
+    # Only computed rows and plain text belong in the page. Keep E3 on the server.
+    data = dict(rows=rows, complete=bool(facts) and not running,
+                history=recent(state), window=state.get('window', 30),
+                view=state.get('view'), symbols=state.get('symbols', []), prices=state.get('prices', False),
+                answer=state.get('answer', ''), running=running)
+    template = Template((ASSETS / 'page.html').read_text(encoding='utf-8'))
+    body = template.substitute(
+        theme=server._THEME_INIT,
+        refresh='<meta http-equiv="refresh" content="5">' if running else '',
+        style=(ASSETS / 'page.css').read_text(encoding='utf-8'),
+        script=(ASSETS / 'page.js').read_text(encoding='utf-8'),
+        rid=quote(rid), strategy=html.escape(str(meta.get('strategy', ''))),
+        count=f"{len(dates)} BUY signal{'s' if len(dates) != 1 else ''}",
+        date=html.escape(label),
+        question=html.escape(state.get('question', '')),
+        disabled='disabled' if running else '',
+        action='Analyzing…' if running else 'Analyze',
+        status=html.escape('Checking historical data and preparing results…' if running
+                           else message or state.get('error', '')),
+        data=json.dumps(data).replace('<', r'\u003c'),
+    )
+    return handler._html(200, body)

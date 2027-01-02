@@ -171,6 +171,27 @@ def ask(facts, mode, question, strategy=False):
     }
     if strategy:
         payload["instructions"] = payload["instructions"].replace("VectorBT evidence", "strategy BUY-stock evidence and historical Massive OHLCV bars")
+        payload["instructions"] += (
+            " Start the answer with a concise summary. Choose a table view based on E2. "
+            "Use top for the five largest valid relative volumes or a general overview, "
+            "all for the full list, or selected for a custom question. For selected, "
+            "list only matching E2 symbols in the requested order, up to 50. "
+            "State any truncation in the answer. Otherwise return an empty symbols list. "
+            "Set prices true for questions comparing price or closing values."
+        )
+        payload["text"] = {"format": {
+            "type": "json_schema", "name": "strategy_answer", "strict": True,
+            "schema": {
+                "type": "object", "additionalProperties": False,
+                "properties": {
+                    "answer": {"type": "string"},
+                    "view": {"type": "string", "enum": ["top", "selected", "all"]},
+                    "symbols": {"type": "array", "items": {"type": "string"}},
+                    "prices": {"type": "boolean"},
+                },
+                "required": ["answer", "view", "symbols", "prices"],
+            },
+        }}
     req = urllib.request.Request(
         "https://api.openai.com/v1/responses",
         data=json.dumps(payload).encode(),
