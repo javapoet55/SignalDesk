@@ -174,6 +174,7 @@ def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
     if not path.is_file():
         raise ValueError("This scan has no price and market-cap snapshot. Choose another scan or run a new scan.")
     snapshots = {}
+    samples: Dict[str, List[str]] = {}
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         present = set(reader.fieldnames or ())
@@ -183,9 +184,12 @@ def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
             for field, (column, unit) in FILTER_COLUMNS.items():
                 if column not in present:
                     continue
-                value = _scan_number(row.get(column), unit=unit)
+                raw = row.get(column)
+                value = _scan_number(raw, unit=unit)
                 if value is not None:
                     snapshot.setdefault(field, value)
+                    if len(samples.setdefault(field, [])) < 3:
+                        samples[field].append((raw or "").strip())
 
     # A filter can only be applied where the scan actually carries usable values for it.
     # Judging that by the column NAME is not enough: a column can be present and empty
@@ -224,8 +228,18 @@ def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
                                 and not (side == "max" and v > bound))(
                                     snapshots.get(t.upper(), {}).get(field)))
             if survivors == 0:
-                note(f"Every ticker was excluded by {key} = {bound:g} on its own "
-                     f"({FILTER_COLUMNS[field][0]}). Loosen or clear that filter.")
+                seen = sorted(v for v in (snap.get(field) for snap in snapshots.values())
+                              if v is not None)
+                column = FILTER_COLUMNS[field][0]
+                spread = (f"{len(seen)} tickers carry a {column} value, "
+                          f"ranging {seen[0]:,.4g} to {seen[-1]:,.4g} "
+                          f"(median {seen[len(seen) // 2]:,.4g})") if seen else \
+                         f"no ticker carries a {column} value"
+                shown = ", ".join(repr(x) for x in samples.get(field, []))
+                note(f"Every ticker was excluded by {key} = {bound:g} on its own ({column}). "
+                     f"{spread}" + (f"; raw samples: {shown}" if shown else "")
+                     + f". Compare that spread with the bound you set: if they are in "
+                       f"different units the filter can never match.")
     return kept
 
 
