@@ -305,10 +305,15 @@ class Form(unittest.TestCase):
         self.assertEqual(sr.parse(good, {"alpha"})["stop"], 5)
         self.assertIsNone(sr.parse(dict(good, target=" "), {"alpha"})["target"])
         for change, message in ((dict(strategy="x"), "saved runs"), (dict(start=""), "both run dates"), (dict(start="2026-02-31"), "both run dates"),
-                                (dict(start="2026-11-01"), "on or before"), (dict(hold="61"), "1 to 60"), (dict(hold="x"), "1 to 60"),
+                                (dict(start="2026-11-01"), "on or before"), (dict(start="2025-09-25"), "at most 400 days"), (dict(hold="61"), "1 to 60"), (dict(hold="x"), "1 to 60"),
                                 (dict(target="-3"), "above 0"), (dict(target="nan"), "above 0"), (dict(stop="100"), "up to 99")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
                 sr.parse(dict(good, **change), {"alpha"})
+
+    def test_default_dates_end_yesterday_and_start_three_months_earlier(self):
+        for today, dates in (("2027-01-02", ("2026-10-01", "2027-01-01")), ("2026-06-01", ("2026-02-28", "2026-05-31")), ("2026-12-31", ("2026-09-30", "2026-12-30"))):
+            self.assertEqual(srp.default_dates(today), dates)
+        sr.parse(dict(strategy="", start="2025-09-26", end="2026-10-31", hold="5"), set())   # exactly 400 days
 
     def test_all_scenarios_fit_one_batch(self):
         rules = sr.scenarios(settings(hold=33, target=7.5, stop=1.5))
@@ -390,7 +395,11 @@ class Page(unittest.TestCase):
             html = get(link)[1].decode()
             for text in (f"<strong>{sr.pct(o['win'])}</strong>", f"{o['won']:,} won, {o['lost']:,} lost", "Ssl hybrid", "Write AI summary", "About 33% needed"):
                 self.assertIn(text, html)
-            self.assertEqual(get(srp.PATH)[1].decode(), html)   # the newest research opens by itself
+            self.assertIn("name='start' type='date' value='2026-10-01'", html)
+            opened = get(srp.PATH)[1].decode()   # the newest research opens by itself, with fresh dates in the form
+            self.assertIn(f"{o['won']:,} won, {o['lost']:,} lost", opened)
+            self.assertIn("name='start' type='date' value='2026-09-30'", opened)
+            self.assertIn("name='end' type='date' value='2026-12-30'", opened)
 
             r, _ = post(srp.PATH + "/ai", dict(id=record["id"]))
             self.assertEqual(r.status, 303)
@@ -430,6 +439,14 @@ class Page(unittest.TestCase):
                 settle()
             self.assertIn(b"The backtest service is unavailable.", host.request("GET", r.getheader("Location"))[1])
 
+    def test_no_finished_trades_says_when_the_first_will_finish(self):
+        with site() as (host, _):
+            r, _ = host.request("POST", srp.PATH + "/run", form=dict(self.FORM, start="2026-12-29"))
+            settle()
+            html = host.request("GET", r.getheader("Location"))[1].decode()
+            self.assertIn("No trades have finished yet. The oldest BUY signal here is from Dec 30", html)
+            self.assertIn("ends at the close on Jan 14, 2027", html)   # Jan 1 is a holiday
+
     def test_interrupted_research_says_so(self):
         with site() as (host, _):
             key = "a" * 32
@@ -455,9 +472,19 @@ class Browser(unittest.TestCase):
             page.goto(base + "/strategies")
             page.click(".studio-tabs a:has-text('Research')")
             page.wait_for_url("**" + srp.PATH)
-            page.click("text=Last 60 days")
-            self.assertEqual(page.input_value("[name=start]"), "2026-11-01")
-            page.click("text=All runs")
+            dates = lambda: (page.input_value("[name=start]"), page.input_value("[name=end]"), page.input_value("#sr-days"))
+            self.assertEqual(dates(), ("2026-09-30", "2026-12-30", "91"))
+            page.fill("#sr-days", "60")
+            self.assertEqual(dates(), ("2026-10-31", "2026-12-30", "60"))
+            page.fill("[name=start]", "2026-12-01")
+            self.assertEqual(dates()[2], "29")
+            page.fill("#sr-days", "401")
+            self.assertEqual(dates()[0], "2026-12-01")
+            page.click("text=Run research")
+            self.assertFalse(page.evaluate("document.getElementById('sr-days').checkValidity()"))
+            self.assertTrue(page.url.endswith(srp.PATH), "401 days must not be submitted")
+            page.fill("#sr-days", "400")
+            self.assertEqual(dates()[0], "2025-11-25")
             page.click("text=Run research")
             page.wait_for_selector("text=Win rate by week", timeout=30000)
             page.click("text=Write AI summary")

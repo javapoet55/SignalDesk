@@ -26,6 +26,7 @@ ID_RE = re.compile(r"[0-9a-f]{32}")
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 MAX_TRADES = 5000      # Must match vbt_service.api.ResearchBatch.
 MAX_BARS = 150_000     # Trades x sessions sent in one batch.
+MAX_DAYS = 400         # Calendar days between the run dates.
 MAX_HOLD = 60          # Must match vbt_service.api.ResearchScenario.
 COMPARE_HOLDS = (5, 10, 20)
 COMPARE_TARGETS = (5.0, 10.0, 15.0, 20.0)
@@ -76,6 +77,8 @@ def parse(fields, strategies):
             raise ValueError("Choose both run dates.") from None
     if start > end:
         raise ValueError("The from date must be on or before the to date.")
+    if (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days > MAX_DAYS:
+        raise ValueError(f"Choose run dates at most {MAX_DAYS} days apart.")
     try:
         hold = int((fields.get("hold") or "").strip())
     except ValueError:
@@ -297,6 +300,14 @@ def score_trades(data, result, hold):
                        spy=(last / first - 1) * 100 if first and last else None)
         rows.append(row)
     return rows
+
+
+def finish_day(signal_day, hold):
+    """The session at whose close a trade from this signal day completes its holding period."""
+    from paper_trading.market import exchange
+
+    calendar = exchange()
+    return calendar.session_offset(calendar.date_to_session(signal_day), hold).date().isoformat()
 
 
 def mean(values):

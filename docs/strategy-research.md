@@ -2,6 +2,8 @@
 
 **Strategies → Research** pools the BUY signals of every completed daily run in a date range and reports how they turned out: win rate, success ratio, average return, comparison with SPY, and how other holding periods and limits would have done.
 
+The dates start at the three months ending yesterday, and can be up to 400 days apart. Only saved runs are used: a strategy is not replayed on days it was not run.
+
 ## Rules
 
 - A signal is bought at its signal day's closing price. The same stock signalled by the same strategy twice for one day counts once, from the earlier run.
