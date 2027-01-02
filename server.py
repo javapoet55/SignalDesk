@@ -61,6 +61,7 @@ import backtests
 import dow_benchmark
 import research_copilot as copilot
 import finviz_agent as fa  # noqa: E402  same folder; its rules validate presets added on the page
+import drive_outputs
 import strategies as sm  # noqa: E402  Strategies tab (uploaded .py strategies + price data)
 try:  # TradingView watchlist sync (optional: everything else works without it)
     import tv_sync as tvs  # noqa: E402
@@ -1321,6 +1322,14 @@ TICKER_MARKET = sm.MARKET_SCAN
 
 _ACRONYMS = {"fmfi", "rsi", "macd", "ema", "sma", "atr", "vwap", "adx", "obv", "roc", "mfi", "cci", "ma", "bb", "spy",
              "etf", "eps", "pe", "v1", "v2", "v3", "v4", "v5", "v6"}
+
+
+def _signals_csv_name(folder: Path) -> str:
+    """Download name for a run's signals.csv: strategy, date and time, as the Google Drive copy is named."""
+    try:
+        return drive_outputs.filename(json.loads((folder / "meta.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"{folder.name[18:]}, {folder.name[:17]}.csv"  # the folder is <date>_<time>_<strategy>
 
 
 def _pretty_name(name: str) -> str:
@@ -2922,7 +2931,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(counts).encode()
         return self._send(200, body, "application/json; charset=utf-8")
 
-    def _send_file(self, path: Path, ctype: str, nav: bool = False) -> None:
+    def _send_file(self, path: Path, ctype: str, nav: bool = False, extra: Optional[Dict[str, str]] = None) -> None:
         root = self.app.settings.data_dir.resolve()
         try:
             real = path.resolve()
@@ -2934,7 +2943,7 @@ class Handler(BaseHTTPRequestHandler):
         body = real.read_bytes()
         if nav and b"<body>" in body:  # links back to the app's tabs on report pages
             body = themed_report(body)
-        self._send(200, body, ctype)
+        self._send(200, body, ctype, extra)
 
     def _redirect(self, location: str) -> None:
         self._send(303, b"", "text/plain; charset=utf-8", {"Location": location})
@@ -3114,7 +3123,9 @@ class Handler(BaseHTTPRequestHandler):
                                       {"Content-Disposition": f"inline; filename=\"{rid}_signals.txt\""})
                 ctype = sm.result_file_type(name)
                 if ctype and sm.regular_file(d / name, d):
-                    return self._send_file(d / name, ctype)
+                    named = ({"Content-Disposition": f'attachment; filename="{_signals_csv_name(d)}"'}
+                             if name == "signals.csv" else None)
+                    return self._send_file(d / name, ctype, extra=named)
                 return self._text(404, "Not found.")
         if path == "/latest/tickers.txt":
             return self._send_file(s.reports_dir / "latest_tickers.txt", RUN_FILES["tickers.txt"])
