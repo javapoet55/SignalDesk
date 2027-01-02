@@ -61,6 +61,8 @@ import backtests
 import dow_benchmark
 import research_copilot as copilot
 import strategy_analysis
+import strategy_research
+import strategy_research_page
 import finviz_agent as fa  # noqa: E402  same folder; its rules validate presets added on the page
 import drive_outputs
 import strategies as sm  # noqa: E402  Strategies tab (uploaded .py strategies + price data)
@@ -3104,6 +3106,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._text(404, str(exc))
                 except ValueError as exc:
                     return self._text(503, str(exc))
+            if path == strategy_research_page.PATH:
+                return strategy_research_page.page(self, {k: v[0] for k, v in urllib.parse.parse_qs(parts.query).items()})
             if path == "/strategies/analyze":
                 return strategy_analysis.page(self, urllib.parse.parse_qs(parts.query).get("rid", [""])[0])
             if path == "/strategies/archive":
@@ -3169,7 +3173,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(303, b"", "text/plain; charset=utf-8",
                               {"Location": "/login?signed_out=1", "Set-Cookie": self._session_cookie("logged-out")})
         upload_routes = ("/strategies/upload", "/strategies/mcap", "/journal/import")
-        form_routes = ("/strategies/analyze", "/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/warm", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
+        form_routes = ("/strategies/research/run", "/strategies/research/ai", "/strategies/analyze", "/vectorbt/run", "/vectorbt/indicators/run", "/strategies/copilot", "/notebook/save", "/notes/save", "/run", "/scans/go", "/scans/warm", "/scans/schedule/cancel", "/presets/add", "/presets/remove", "/presets/keep",
                        "/presets/topn",
                        "/strategies/delete",
                        "/strategies/backtest", "/strategies/results/delete", "/strategies/tvlink", "/strategies/cancel", "/strategies/note", "/strategies/run",
@@ -3248,6 +3252,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._redirect("/vectorbt/indicators?job=" + vbt_indicators.submit(self.app.strategies, fields))
             except (ValueError, OSError) as err:
                 return vbt_indicators.page(self, {}, fields, str(err))
+        if path in ("/strategies/research/run", "/strategies/research/ai"):
+            fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True).items()}
+            running = path.endswith("/run")
+            try:
+                if not running:
+                    strategy_research.submit_ai(self.app.strategies, fields.get("id", ""), fields.get("question"), _pretty_name)
+                    return self._redirect(strategy_research_page.PATH + "?id=" + urllib.parse.quote(fields["id"]) + "#ai")
+                if not (os.environ.get("VBT_SERVICE_URL") and os.environ.get("VBT_SERVICE_TOKEN")):
+                    raise ValueError("VectorBT PRO is not configured.")
+                key = strategy_research.submit(self.app.strategies, fields, signal_tickers, self.app.settings.tz)
+                return self._redirect(strategy_research_page.PATH + "?id=" + key)
+            except ValueError as err:
+                known = {} if running or not strategy_research.load(self.app.strategies, fields.get("id", "")) else {"id": fields["id"]}
+                return strategy_research_page.page(self, known, fields if running else None, str(err), 400)
         if path == "/strategies/analyze":
             form = {k:v[0] for k,v in urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True).items()}
             try:

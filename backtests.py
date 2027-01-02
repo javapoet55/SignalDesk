@@ -681,7 +681,7 @@ class JobNotFound(ValueError):
     """The service answered, but it has no job or run with this ID."""
 
 
-def service(path, data=None):
+def service(path, data=None, timeout=12):
     url = os.environ["VBT_SERVICE_URL"].rstrip("/") + path
     req = urllib.request.Request(
         url,
@@ -692,7 +692,7 @@ def service(path, data=None):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=12) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:

@@ -50,6 +50,25 @@ def lookup(key: UUID):
         return dict(inputs=row[0], result=row[1], error=row[2], elapsed_seconds=row[3]) if row else None
 
 
+def research(keys):
+    """Progress for a research batch, and every result once all of its jobs have finished.
+
+    Each scenario's job carries its own copy of the prices. They are dropped after the last job
+    finishes, so repeated research does not keep growing the database.
+    """
+    with database() as db:
+        done = db.execute(
+            "SELECT count(*) FROM vbt_research WHERE id = ANY(%s) AND (result IS NOT NULL OR error IS NOT NULL)", (keys,)
+        ).fetchone()[0]
+        if done < len(keys):
+            return dict(done=done, total=len(keys), jobs=None)
+        rows = db.execute(
+            "SELECT id, result-'equity'-'days'-'target_hits', error FROM vbt_research WHERE id = ANY(%s)", (keys,)
+        ).fetchall()
+        db.execute("UPDATE vbt_research SET request = request-'target_bars'-'prices' WHERE id = ANY(%s) AND request ? 'target_bars'", (keys,))
+    return dict(done=done, total=len(keys), jobs={str(k): dict(result=result, error=error) for k, result, error in rows})
+
+
 def run_request(request):
     """Backtests go to the engine. Indicator requests go to their own module and never touch it."""
     if request.get("kind") == "indicators":
