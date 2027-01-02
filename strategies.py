@@ -129,7 +129,7 @@ UNIVERSE_FIELDS = (
 )
 
 # filter key -> the top_gainers.csv column it reads, and how that column's text scales.
-# "cap" is written in millions ("3.5B"); "vol" is a share count ("1.23M").
+# "cap" is in millions of dollars; "vol" is in thousands of shares unless it has a suffix ("1.23M").
 FILTER_COLUMNS = {
     "price": ("price", None),
     "cap": ("market_cap", "millions"),
@@ -159,11 +159,14 @@ _SUFFIX_SCALES = {
     "millions": {"K": .001, "M": 1, "B": 1000, "T": 1000000},      # market cap, reported in $M
     "shares": {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12},           # average volume, a share count
 }
+# What a value with no suffix is counted in. FinViz exports market cap in millions of dollars
+# and average volume in THOUSANDS of shares: "1000" in that column is a million shares a day.
+_BARE_SCALES = {"shares": 1e3}
 
 
 def _scan_number(raw: str, market_cap: bool = False, unit: Optional[str] = None) -> Optional[float]:
     text = (raw or "").strip().upper().replace(",", "").lstrip("$")
-    scale = 1
+    scale = _BARE_SCALES.get(unit or "", 1)
     scales = _SUFFIX_SCALES["millions"] if market_cap else _SUFFIX_SCALES.get(unit or "")
     if scales and text[-1:] in scales:
         scale = scales[text[-1]]
@@ -204,7 +207,9 @@ def _parse_scan_snapshot(path_str: str, mtime_ns: int, size: int):
     return snapshots, present, samples
 
 
-def count_matching_tickers(scan_dir: Path, tickers: List[str], filters: dict) -> Optional[int]:
+def count_matching_tickers(scan_dir: Path, tickers: List[str], filters: dict,
+                           note: Optional[Callable[[str], None]] = None,
+                           volumes: Optional[Dict[str, float]] = None) -> Optional[int]:
     """How many of `tickers` this scan's snapshot lets through, or None if it cannot say.
 
     Delegates to filter_scan_tickers rather than repeating the bounds logic. A count shown
@@ -212,18 +217,31 @@ def count_matching_tickers(scan_dir: Path, tickers: List[str], filters: dict) ->
     no count at all, so there is deliberately only one implementation of "qualifies".
     """
     try:
-        return len(filter_scan_tickers(scan_dir, tickers, filters))
+        return len(filter_scan_tickers(scan_dir, tickers, filters, note, volumes))
     except (ValueError, OSError):
         return None
 
 
 def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
-                        note: Optional[Callable[[str], None]] = None) -> List[str]:
+                        note: Optional[Callable[[str], None]] = None,
+                        volumes: Optional[Dict[str, float]] = None) -> List[str]:
+    """`volumes` (Massive symbol -> average shares a day) replaces the scan's own FinViz average
+    volume for every ticker; the two sources are never mixed within one list."""
     path = scan_dir / "top_gainers.csv"
     if not path.is_file():
         raise ValueError("This scan has no price and market-cap snapshot. Choose another scan or run a new scan.")
     info = path.stat()
     snapshots, present, samples = _parse_scan_snapshot(str(path), info.st_mtime_ns, info.st_size)
+    if volumes:
+        merged = {}  # new dicts: the parsed snapshot is cached and shared
+        for t in {t.upper() for t in tickers} | set(snapshots):
+            snap = {k: v for k, v in snapshots.get(t, {}).items() if k != "vol"}
+            avg = volumes.get(px.to_massive_symbol(t))
+            if avg is not None:
+                snap["vol"] = avg
+            merged[t] = snap
+        snapshots = merged
+        samples = {k: v for k, v in samples.items() if k != "vol"}
 
     # A filter can only be applied where the scan actually carries usable values for it.
     # Judging that by the column NAME is not enough: a column can be present and empty
@@ -1145,7 +1163,10 @@ class StrategyManager:
             meta["filters"] = filters
             before = len(tickers)
             try:
-                tickers = filter_scan_tickers(scan_dir, tickers, filters, note)
+                volumes = self.filter_volumes(scan_dir.name[:10], filters)
+                if volumes:
+                    note(f"Average volume: Massive, last {px.AVG_VOLUME_SESSIONS} trading days.")
+                tickers = filter_scan_tickers(scan_dir, tickers, filters, note, volumes)
             except ValueError as error:
                 note(str(error))
                 return finish("error", error=str(error))
@@ -1414,6 +1435,14 @@ class StrategyManager:
                 out.append(m)
         return out
 
+    def filter_volumes(self, scan_day: str, filters: dict) -> Optional[Dict[str, float]]:
+        """Average volumes for the volume filter as of a scan's date, when prices come from Massive.
+        None leaves the filter on the scan's FinViz column (no volume bound, FinViz prices, or
+        nothing stored that far back)."""
+        if self.price_source != "massive" or "vol_min" not in filters:
+            return None
+        return self.prices.average_volumes(scan_day) or None
+
     def update_prices_async(self) -> bool:
         if self.client is None or self.price_source != "massive" or self.prices.status.get("running"):
             return False
@@ -1421,7 +1450,9 @@ class StrategyManager:
         def go():
             try:
                 self.prices.update(self.client)
-            except px.PriceError as err:
+                # Read the volumes now, so the first volume filter someone types is quick.
+                self.prices.average_volumes(utc_now().date().isoformat())
+            except (px.PriceError, OSError) as err:
                 self.log(f"price update failed: {err}")
         threading.Thread(target=go, daemon=True).start()
         return True
