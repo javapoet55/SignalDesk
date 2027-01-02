@@ -4,6 +4,7 @@ Jobs live on the volume (/data/strategies/schedules.json) so they survive redepl
 Each job has a kind:
   * "scan"        run a FinViz scan of your presets
   * "strategies"  run a set of strategies on one ticker source with one price basis
+  * "prices"      download the whole market's daily bars into the price cache ahead of time
 and fires either:
   * once     at a date and time in the schedule's time zone, or
   * weekdays at a time, every Monday–Friday (daylight saving handled).
@@ -29,7 +30,7 @@ MAX_AHEAD = dt.timedelta(days=90)
 KEEP_FINISHED = 30
 WEEKDAYS = [0, 1, 2, 3, 4]
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-KINDS = ("strategies", "scan")
+KINDS = ("strategies", "scan", "prices")
 
 
 def job_kind(job: dict) -> str:
@@ -205,13 +206,15 @@ class ScheduleStore:
             raise ValueError("Unknown schedule type.")
         if kind == "scan":
             names, scan, mode = [], "fresh", "close"
+        elif kind == "prices":
+            names, scan, mode = [], "market", "close"
         elif not names:
             raise ValueError("Select at least one strategy.")
         at = parse_hhmm(time_text)
         job = {"id": uuid.uuid4().hex[:10], "kind": kind, "names": list(dict.fromkeys(names)), "scan": scan,
                "mode": mode, "repeat": repeat, "time": f"{at:%H:%M}", "status": "scheduled",
                "created_utc": now.isoformat(timespec="seconds"), "last_fired_utc": None, "history": []}
-        if kind != "scan" and candles and candles != "1d":
+        if kind not in ("scan", "prices") and candles and candles != "1d":
             job["candles"] = candles
         if repeat == "once":
             try:
@@ -299,9 +302,15 @@ class ScheduleStore:
 def dispatch(job: dict, enqueue_many: Callable[[List[str], str, str, str], List[str]],
              run_fresh_scan: Callable[[], Tuple[Optional[str], str]],
              note: Callable[[str, str], None], log: Callable[[str], None],
-             run_scan: Optional[Callable[[], str]] = None) -> None:
-    """Run one due job: a scan job runs a scan; a strategies job runs an optional fresh scan, then
-    queues its strategies."""
+             run_scan: Optional[Callable[[], str]] = None,
+             warm_prices: Optional[Callable[[], str]] = None) -> None:
+    """Run one due job: a prices job warms the price cache; a scan job runs a scan; a strategies job
+    runs an optional fresh scan, then queues its strategies."""
+    if job_kind(job) == "prices":
+        result = warm_prices() if warm_prices else "warming the price cache is not available"
+        note(job["id"], result)
+        log(f"scheduled price warm {job['id']}: {result}")
+        return
     if job_kind(job) == "scan":
         result = run_scan() if run_scan else "scans are not available"
         note(job["id"], result)

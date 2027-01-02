@@ -112,6 +112,12 @@ MARKET_SCAN = "market"
 MARKET_MARKER = "market.json"
 MARKET_MAX_AGE_SEC = 900  # reuse a whole-market fetch this recent instead of pulling it again
 
+# Seconds the FinViz client waits between price requests. That endpoint serves ONE ticker per
+# request, so this interval multiplied by the ticker count is the floor on a cold whole-market
+# pull: 5,549 tickers cost about 51 minutes at 0.55s and about 23 at 0.25s. Override with the
+# FINVIZ_PRICE_INTERVAL environment variable if FinViz starts rate-limiting.
+FINVIZ_PACE = 0.25
+
 
 UNIVERSE_FIELDS = (
     ("price_min", "Minimum stock price ($)"),
@@ -478,7 +484,7 @@ class StrategyManager:
         self.finviz_client = None  # the raw export client, used for the whole-market ticker source
         if token:
             fv_client = fa.FinvizClient(token, base_url=env.get("FINVIZ_BASE_URL") or fa.DEFAULT_BASE_URL,
-                                        min_interval=float(env.get("FINVIZ_PRICE_INTERVAL", "0.55") or 0.55),
+                                        min_interval=float(env.get("FINVIZ_PRICE_INTERVAL", str(FINVIZ_PACE)) or FINVIZ_PACE),
                                         log=log)
             self.finviz_client = fv_client
             self.finviz = fvp.FinvizPriceSource(fv_client, data_dir / "prices" / "finviz", history_days, log=log)
@@ -1012,6 +1018,39 @@ class StrategyManager:
                 + f"; headers received: {parsed.header}. "
                 "The average-volume filter will be skipped until that is fixed.")
         return folder
+
+    def warm_price_cache(self, note: Optional[Callable[[str], None]] = None) -> str:
+        """Download the whole market's daily bars into the price cache ahead of time.
+
+        The FinViz price endpoint serves one ticker per request and the client paces them, so on a
+        cold cache a whole-market run spends nearly all of its time here and almost none computing
+        signals. A saved download stays reusable until the next close settles, so doing this once
+        after the close leaves the day's interactive runs reading from disk.
+
+        Returns a one-line summary for the schedule's history.
+        """
+        say = note or self.log
+        if self.finviz is None:
+            raise ValueError("Warming the price cache needs the FinViz price source "
+                             "(set FINVIZ_API_TOKEN, and Price data to FinViz Elite).")
+        folder = self.build_market_scan(say)
+        lines = (folder / "tickers.txt").read_text(encoding="utf-8").splitlines()
+        tickers = [t for t in (lines[1] if len(lines) > 1 else "").split(",") if t]
+        if not tickers:
+            raise ValueError("The whole-market ticker list came back empty.")
+        say(f"Warming FinViz prices for {len(tickers)} tickers. One request each, "
+            f"so this is slow by design; later runs today reuse it.")
+        started = utc_now()
+        # Deliberately not self._check_cancel: that event belongs to the strategy queue, so a warm
+        # would abort when an unrelated run was cancelled, or instantly if it were left set.
+        _, info = self.finviz.build_cache(tickers, include_intraday=False, progress=say)
+        took = (utc_now() - started).total_seconds()
+        got, missing = int(info.get("tickers_with_prices") or 0), len(info.get("missing") or {})
+        summary = (f"warmed {got} of {len(tickers)} tickers in {took / 60:.0f} min "
+                   f"({info.get('downloaded')} downloaded, {info.get('reused')} already cached"
+                   + (f", {missing} without prices" if missing else "") + ")")
+        say(summary)
+        return summary
 
     def _resolve_scan(self, scan: str) -> Optional[Path]:
         if scan == MARKET_SCAN:
