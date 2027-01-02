@@ -1755,6 +1755,37 @@ var df=document.getElementById('delform'),dn=document.getElementById('delname');
 b.addEventListener('click',function(ev){ev.preventDefault();ev.stopPropagation();
 if(confirm('Move '+b.dataset.label+' to the recycle bin? You can restore it for 30 days. Past results are kept.')){dn.value=b.dataset.name;df.submit();}})});
 upd();if(__BUSY__)setTimeout(function(){if(!dirty)location.reload()},10000);
+
+/* Ticker source: show how many of each scan's tickers pass the current filters.
+   The list already prints a raw ticker count, which is not what a run would score once the
+   optional filters apply. The counts are recomputed server-side as the filters are edited,
+   because a number that went stale the moment someone typed would be worse than none. */
+(function(){
+ var sel=document.querySelector("select[name='scan']");if(!sel)return;
+ var boxes=[].slice.call(document.querySelectorAll(".run-filters input[type='number']"));
+ /* Remember each option's own label once, so repeated refreshes annotate the original
+    text instead of appending to an answer from the previous keystroke. */
+ [].slice.call(sel.options).forEach(function(o){if(o.dataset.base==null)o.dataset.base=o.text;});
+ var timer=null,seq=0;
+ function refresh(){
+  var q=boxes.filter(function(i){return i.value!=="";})
+             .map(function(i){return encodeURIComponent(i.name)+"="+encodeURIComponent(i.value);}).join("&");
+  var any=q.length>0,mine=++seq;
+  if(!any){  /* no filters set: the raw count already is the answer */
+   [].slice.call(sel.options).forEach(function(o){o.text=o.dataset.base;});return;}
+  fetch("/strategies/scan-counts"+(q?"?"+q:""),{credentials:"same-origin"})
+   .then(function(r){return r.ok?r.json():null;})
+   .then(function(counts){
+    if(!counts||mine!==seq)return;  /* a later keystroke already won */
+    [].slice.call(sel.options).forEach(function(o){
+     var n=counts[o.value];
+     o.text=o.dataset.base+(n==null?"":" · "+n+" pass filters");});})
+   .catch(function(){});
+ }
+ boxes.forEach(function(i){i.addEventListener("input",function(){
+  clearTimeout(timer);timer=setTimeout(refresh,400);});});
+ refresh();
+})();
 """
 
 
@@ -2800,6 +2831,34 @@ class Handler(BaseHTTPRequestHandler):
             return True  # non-browser client (e.g. curl); still password-protected
         return urllib.parse.urlsplit(origin).netloc == (self.headers.get("Host") or "")
 
+    def _scan_counts(self, query: str) -> None:
+        """{stamp: how many of that scan's tickers pass the filters in the query}.
+
+        Answers the Ticker source list, which shows each scan's raw ticker count. That number
+        is not what a run would actually score once the optional filters apply, and the gap can
+        be the whole universe: a 5,549-ticker market scan kept 0 under one bound in January.
+
+        Only scans the list offers are counted, so a query cannot walk the reports folder. A
+        scan that cannot answer (no snapshot CSV, unreadable) is simply left out rather than
+        reported as zero, because "0 qualify" and "cannot tell" mean very different things to
+        someone choosing a source.
+        """
+        s = self.app.settings
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        try:
+            filters = sm.universe_filters(params)
+        except ValueError:
+            # A half-typed bound ("1." , "-") is normal while someone is still typing. Answer
+            # with the unfiltered counts rather than an error the page would have to render.
+            filters = {}
+        counts: Dict[str, int] = {}
+        for run in [r for r in list_runs(s) if r.tickers is not None][:30]:
+            n = sm.count_matching_tickers(s.reports_dir / run.stamp, run.tickers, filters)
+            if n is not None:
+                counts[run.stamp] = n
+        body = json.dumps(counts).encode()
+        return self._send(200, body, "application/json; charset=utf-8")
+
     def _send_file(self, path: Path, ctype: str, nav: bool = False) -> None:
         root = self.app.settings.data_dir.resolve()
         try:
@@ -2927,6 +2986,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._html(200, run_history.performance(rid))
             if path == "/strategies/settings/panel":
                 return self._html(200, strategy_settings.render(self.app))
+            if path == "/strategies/scan-counts":
+                return self._scan_counts(parts.query)
             if path == "/vectorbt/wave.png":
                 asset = Path(__file__).parent / "assets" / "vectorbt" / "wave.png"
                 return self._send(200, asset.read_bytes(), "image/png", {"Cache-Control": "private, max-age=86400"})

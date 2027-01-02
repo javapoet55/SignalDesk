@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import functools
 import hashlib
 import json
 import math
@@ -174,14 +175,18 @@ def _scan_number(raw: str, market_cap: bool = False, unit: Optional[str] = None)
         return None
 
 
-def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
-                        note: Optional[Callable[[str], None]] = None) -> List[str]:
-    path = scan_dir / "top_gainers.csv"
-    if not path.is_file():
-        raise ValueError("This scan has no price and market-cap snapshot. Choose another scan or run a new scan.")
-    snapshots = {}
+@functools.lru_cache(maxsize=64)
+def _parse_scan_snapshot(path_str: str, mtime_ns: int, size: int):
+    """(snapshots, present, samples) read from one scan's top_gainers.csv.
+
+    Keyed on the file's mtime and size as well as its path. A scan folder is written once and
+    never rewritten, so this is a pure function of the file -- and the Ticker source list asks
+    for a count from every listed scan on each filter keystroke, which without this would
+    re-parse the same thousands of rows dozens of times per page.
+    """
+    snapshots: Dict[str, Dict[str, float]] = {}
     samples: Dict[str, List[str]] = {}
-    with path.open(encoding="utf-8-sig", newline="") as handle:
+    with open(path_str, encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         present = set(reader.fieldnames or ())
         for row in reader:
@@ -196,6 +201,29 @@ def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
                     snapshot.setdefault(field, value)
                     if len(samples.setdefault(field, [])) < 3:
                         samples[field].append((raw or "").strip())
+    return snapshots, present, samples
+
+
+def count_matching_tickers(scan_dir: Path, tickers: List[str], filters: dict) -> Optional[int]:
+    """How many of `tickers` this scan's snapshot lets through, or None if it cannot say.
+
+    Delegates to filter_scan_tickers rather than repeating the bounds logic. A count shown
+    beside a scan that disagreed with what the run actually keeps would be worse than showing
+    no count at all, so there is deliberately only one implementation of "qualifies".
+    """
+    try:
+        return len(filter_scan_tickers(scan_dir, tickers, filters))
+    except (ValueError, OSError):
+        return None
+
+
+def filter_scan_tickers(scan_dir: Path, tickers: List[str], filters: dict,
+                        note: Optional[Callable[[str], None]] = None) -> List[str]:
+    path = scan_dir / "top_gainers.csv"
+    if not path.is_file():
+        raise ValueError("This scan has no price and market-cap snapshot. Choose another scan or run a new scan.")
+    info = path.stat()
+    snapshots, present, samples = _parse_scan_snapshot(str(path), info.st_mtime_ns, info.st_size)
 
     # A filter can only be applied where the scan actually carries usable values for it.
     # Judging that by the column NAME is not enough: a column can be present and empty
