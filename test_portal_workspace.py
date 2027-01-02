@@ -13,6 +13,66 @@ except ImportError:
 
 @unittest.skipUnless(sync_playwright and os.getenv("PORTAL_BROWSER_TEST"), "optional Chrome suite")
 class PortalWorkspaceTests(unittest.TestCase):
+    def test_grouped_navigation(self):
+        host = LiveServer()
+        self.addCleanup(host.close)
+        (host.app.settings.reports_dir / "latest_report.html").write_text("<html><body><h1>Offline report</h1></body></html>")
+        base = f"http://127.0.0.1:{host.port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(color_scheme="dark")
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(base + "/strategies")
+            page.locator("[name=username]").fill("admin")
+            page.locator("[name=password]").fill("pw-123")
+            page.locator("form.login-form button[type=submit]").click()
+            destinations = (("Research", "Scans", "/"), ("Research", "Latest report", "/latest/report.html"),
+                            ("Research", "TradingView", "/tradingview"), ("Strategies", "Strategy Library", "/strategies"),
+                            ("Strategies", "VectorBT PRO", "/vectorbt"), ("Trading", "Paper Trading", "/paper"),
+                            ("Trading", "Journal", "/journal"), ("Notes", "Trading Notes", "/notes"),
+                            ("Notes", "General Notes", "/notebook"))
+            for width in (1536, 1024, 390):
+                page.set_viewport_size({"width": width, "height": 1000})
+                page.goto(base + "/strategies")
+                page.evaluate("localStorage.removeItem('finviz-menu-groups')")
+                page.reload()
+                self.assertEqual(page.locator(".studio-group[open]").count(), 1)
+                for parent, label, route in destinations:
+                    if width < 761:
+                        page.get_by_role("button", name="Menu").click()
+                    group = page.locator(".studio-group").filter(has=page.get_by_text(parent, exact=True).locator("xpath=self::span"))
+                    if not group.evaluate("el => el.open"):
+                        group.locator("summary").click()
+                    link = group.get_by_role("link", name=label, exact=True)
+                    self.assertEqual(link.get_attribute("href"), route)
+                    with page.expect_navigation() as navigation:
+                        link.click()
+                    self.assertEqual(navigation.value.status, 200, label)
+                    active = page.locator(".studio-group[data-active]")
+                    self.assertTrue(active.evaluate("el => el.open"), label)
+                    self.assertEqual(active.locator("[aria-current=page]").inner_text(), label)
+                    self.assertEqual(page.locator(".studio-children a").count(), 9)
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width + 1)
+                    if width < 761:
+                        page.get_by_role("button", name="Menu").click()
+                    active.locator("summary").focus()
+                    page.keyboard.press("Enter")
+                    self.assertTrue(active.evaluate("el => el.open"))
+                    if width < 761:
+                        page.keyboard.press("Escape")
+                        expect(page.get_by_role("button", name="Menu")).to_have_attribute("aria-expanded", "false")
+                page.evaluate("localStorage.setItem('finviz-menu-groups', JSON.stringify({notes:false,research:true}))")
+                page.reload()
+                self.assertTrue(page.locator("[data-group=notes]").evaluate("el => el.open"))
+                self.assertTrue(page.locator("[data-group=research]").evaluate("el => el.open"))
+            page.set_viewport_size({"width":1536,"height":1000})
+            page.goto(base + "/strategies")
+            if os.getenv("STUDIO_SCREENSHOTS"):
+                page.screenshot(path=str(Path(os.environ["STUDIO_SCREENSHOTS"]) / "grouped-menu.png"))
+            self.assertFalse(errors, errors)
+            browser.close()
+
     def test_upload_highlight_and_file_picker(self):
         host = LiveServer()
         self.addCleanup(host.close)
@@ -121,10 +181,14 @@ class PortalWorkspaceTests(unittest.TestCase):
                 page.goto(base + "/")
                 rail = page.locator("#studio-rail")
                 expected = rail.locator("nav a").all_text_contents()
-                for label, module_tabs in (("Strategies", "Strategy workspace"), ("VectorBT PRO", None), ("Paper Trading", "Paper trading")):
+                for label, module_tabs in (("Strategy Library", "Strategy workspace"), ("VectorBT PRO", None), ("Paper Trading", "Paper trading")):
                     if width < 761:
                         page.get_by_role("button", name="Menu").click()
-                    rail.get_by_role("link", name=label, exact=True).click()
+                    target = rail.get_by_role("link", name=label, exact=True)
+                    parent = target.locator("xpath=ancestor::details")
+                    if not parent.evaluate("el => el.open"):
+                        parent.locator("summary").click()
+                    target.click()
                     self.assertEqual(rail.locator("nav a").all_text_contents(), expected)
                     self.assertEqual(rail.locator("[aria-current=page]").inner_text(), label)
                     if module_tabs:
